@@ -21,6 +21,7 @@ then runs the repo's own scripts (pinned images only). Standard library only.
 import datetime as dt
 import fcntl
 import io
+import ipaddress
 import json
 import os
 import re
@@ -601,7 +602,26 @@ def record(entry, log_lines):
     os.replace(tmp, hist)
 
 
+def clear_interrupted():
+    """A running.json left behind while we hold the lock is from an action that was
+    killed (VM shutdown, helper stopped): record it as interrupted, so the page
+    doesn't show it running for ever with every button disabled."""
+    entry = read_json(state("running.json"))
+    if not entry:
+        return
+    entry.update(ok=False, finished=now(),
+                 summary="interrupted (the helper stopped mid-action, e.g. a reboot); "
+                         "check what it changed, then run it again if needed")
+    record(entry, ["The helper found this action still marked running when it next started.",
+                   "Its own output was lost with the process."])
+    try:
+        os.remove(state("running.json"))
+    except FileNotFoundError:
+        pass
+
+
 def process():
+    clear_interrupted()
     handled = 0
     while True:
         try:
@@ -773,13 +793,22 @@ ADDR_RESTART_EVERY = 3600   # ... gets a restart, at most this often
 IP4_RE = re.compile(r"/ip4/([0-9.]+)/")
 
 
+def is_public(ip):
+    try:
+        return ipaddress.ip_address(ip).is_global
+    except ValueError:
+        return False
+
+
 def resolve_ipv4(name):
-    """The IPv4 addresses a host name resolves to here, or None if it doesn't."""
+    """The public IPv4 addresses a host name resolves to here, or None if none.
+    A DNS filter's block answer (0.0.0.0, a private or documentation address such
+    as CleanBrowsing's 203.0.113.250) is no answer, not a new WAN IP."""
     try:
         infos = socket.getaddrinfo(name, None, socket.AF_INET, socket.SOCK_STREAM)
     except (OSError, UnicodeError):
         return None
-    return sorted({i[4][0] for i in infos}) or None
+    return sorted({i[4][0] for i in infos if is_public(i[4][0])}) or None
 
 
 def advertised_ipv4():
@@ -854,6 +883,7 @@ def main(argv):
         if cmd == "process":
             process()
         elif cmd == "refresh":
+            clear_interrupted()  # the page's buttons are disabled while it shows
             refresh(fetch=True)
         else:
             print(__doc__)
