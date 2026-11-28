@@ -94,6 +94,19 @@ else
   fail "missing interpolated GETH_P2P_PORT / BEACON_P2P_TCP_PORT in docker-compose.yml"
 fi
 
+# Public address: settable in .env (a home DDNS name never goes in the repo), empty by default.
+if grep -E '^\s+-\s+--p2p-host-dns=\$\{BEACON_P2P_HOST_DNS:-\}$' "$COMPOSE" >/dev/null \
+   && grep -E '^\s+-\s+--p2p-host-ip=\$\{BEACON_P2P_HOST_IP:-\}$' "$COMPOSE" >/dev/null; then
+  pass "Prysm public address tunable via BEACON_P2P_HOST_DNS / BEACON_P2P_HOST_IP, empty by default"
+else
+  fail "missing --p2p-host-dns=\${BEACON_P2P_HOST_DNS:-} / --p2p-host-ip=\${BEACON_P2P_HOST_IP:-}"
+fi
+if grep -E '^\s+-\s+--p2p-host-(dns|ip)=[^$]' "$COMPOSE" >/dev/null; then
+  fail "a fixed --p2p-host-dns / --p2p-host-ip is in docker-compose.yml; put it in .env"
+else
+  pass "no hard-coded Prysm public address in docker-compose.yml"
+fi
+
 if grep -q 'healthcheck:' "$COMPOSE" && grep -q 'eth.chainId' "$COMPOSE"; then
   pass "geth healthcheck uses geth attach eth.chainId"
 else
@@ -158,6 +171,7 @@ run_compose_config() {
       -u BEACON_HTTP_PORT -u BEACON_GRPC_PORT \
       -u BEACON_HTTP_HOST -u BEACON_GRPC_HOST -u GETH_CACHE \
       -u GETH_P2P_PORT -u BEACON_P2P_TCP_PORT -u BEACON_P2P_UDP_PORT \
+      -u BEACON_P2P_HOST_DNS -u BEACON_P2P_HOST_IP \
       -u GETH_IMAGE -u BEACON_IMAGE -u HTTP_CORS_DOMAINS -u HTTP_VHOSTS -u WS_ORIGINS \
       docker compose --env-file /dev/null -f "$COMPOSE" config 2>&1
   )" || {
@@ -248,6 +262,9 @@ if CFG="$(run_compose_config)"; then
   assert_contains "$BEACON_CMD" '--p2p-tcp-port=13000' \
     "compose config: --p2p-tcp-port=13000" \
     "compose config missing default beacon P2P TCP port"
+  assert_contains "$BEACON_CMD" '--p2p-host-dns=$' \
+    "compose config: --p2p-host-dns empty by default (auto-detect)" \
+    "compose config should default --p2p-host-dns to empty"
   assert_contains "$CFG" 'go-pulse:v3.3.0' \
     "compose config pins go-pulse:v3.3.0" \
     "compose config did not pin go-pulse:v3.3.0"
@@ -264,6 +281,7 @@ if CFG="$(run_compose_config)"; then
   # .env / environment interpolation still works
   OVERRIDE="$(DATA_DIR=/mnt/pulse-data HTTP_PORT=18545 BEACON_HTTP_PORT=13500 \
     BEACON_HTTP_HOST=0.0.0.0 GETH_CACHE=512 HTTP_ADDR=127.0.0.1 GETH_P2P_PORT=40303 \
+    BEACON_P2P_HOST_DNS=node.ddns.example \
     docker compose --env-file /dev/null -f "$COMPOSE" config 2>&1)" || {
     fail "docker compose config with overrides failed: $OVERRIDE"
     OVERRIDE=""
@@ -289,6 +307,9 @@ if CFG="$(run_compose_config)"; then
     assert_contains "$OVERRIDE" '--http.addr=127.0.0.1' \
       "HTTP_ADDR override interpolates" \
       "HTTP_ADDR override did not interpolate"
+    assert_contains "$OVERRIDE" '--p2p-host-dns=node.ddns.example' \
+      "BEACON_P2P_HOST_DNS override interpolates" \
+      "BEACON_P2P_HOST_DNS override did not interpolate"
     assert_contains "$OVERRIDE" '--port=40303' \
       "GETH_P2P_PORT override interpolates" \
       "GETH_P2P_PORT override did not interpolate"
