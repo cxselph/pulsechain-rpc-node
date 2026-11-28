@@ -332,7 +332,8 @@ A phone-friendly page, served through the HTTPS front end, that shows node healt
 **Watchdog.** A `node-control-watchdog` timer runs the same helper every minute to fix things that don't recover on their own, two of them seen when the network came up late after a boot (the host's link was down for its first minutes):
 - **A container that started without a DNS server.** Containers on the host network copy `/etc/resolv.conf` when they start. If DHCP hadn't written a nameserver yet (the Docker drop-in only waits 60 s), the copy stays empty. For Grafana that means every alert email fails with `lookup … on [::1]:53`. Once the host has a nameserver, the watchdog restarts any `pulse-*` container whose copy has none, at most once an hour each. It never restarts go-pulse or Prysm for this.
 - **Prysm stuck at 0 peers.** If Prysm has been up for 10 minutes and had 0 peers for 10 minutes while go-pulse has peers (so the network itself works), it restarts Prysm (with its normal 5-minute clean shutdown), at most once an hour.
-- **Prysm advertising the wrong address** (only with `BEACON_P2P_HOST_DNS` set). Prysm looks the name up once, at start-up. If for 15 minutes none of the addresses it advertises (`/eth/v1/node/identity`) match what the name resolves to now, for example after the WAN IP changed, it restarts Prysm, at most once an hour. If the name doesn't resolve to a public address, it does nothing: that's a DNS problem, not Prysm's (a DNS filter's block answer such as `0.0.0.0` counts as no answer).
+- **Prysm's public IP** (only with `BEACON_P2P_HOST_IP_AUTO=1` and no DNS name): keeps `BEACON_P2P_HOST_IP` in `.env` at the WAN IP, as described under "Opening P2P ports". Not while the node is stopped on purpose; if Cloudflare doesn't answer, nothing changes.
+- **Prysm advertising the wrong address** (with `BEACON_P2P_HOST_DNS` set, or with `BEACON_P2P_HOST_IP_AUTO=1` against the pinned IP). Prysm looks the name up once, at start-up. If for 15 minutes none of the addresses it advertises (`/eth/v1/node/identity`) match what the name resolves to now, for example after the WAN IP changed, it restarts Prysm, at most once an hour. If the name doesn't resolve to a public address, it does nothing: that's a DNS problem, not Prysm's (a DNS filter's block answer such as `0.0.0.0` counts as no answer).
 
 It skips a turn while an action is running, and leaves a node that was stopped on purpose alone. Whatever it does shows under **Recent actions** on the page (and in `./control/status.sh`) as "Watchdog", with a log.
 
@@ -551,7 +552,8 @@ curl -s http://127.0.0.1:3500/eth/v1/node/identity | python3 -m json.tool | grep
 ```
 
 If that shows a private address, set it in `.env`, then `./restart.sh`:
-- **Dynamic WAN IP:** `BEACON_P2P_HOST_DNS=<your DDNS hostname>`. The node must resolve that name to the WAN IP (`dig +short <name>`); some filtering DNS services block free DDNS domains, so forward that one name to an unfiltered resolver (for Pi-hole: `server=/<name>/1.1.1.1` in `misc.dnsmasq_lines`). Prysm resolves the name only at start-up, so with the control page installed the watchdog restarts Prysm when the name's address and the advertised one differ (see the control page section).
+- **Dynamic WAN IP, no DNS name (needs the control page):** `BEACON_P2P_HOST_IP_AUTO=1`. The watchdog looks up the WAN IP every 5 minutes over HTTPS straight to Cloudflare's `1.1.1.1` (no DNS, so filtering resolvers and port-53 redirects can't interfere), writes it to `.env` as `BEACON_P2P_HOST_IP`, and recreates Prysm (only) when it changes: it acts once the same new address shows twice in a row, at most every 15 minutes. Nothing public names your IP, unlike a DDNS record.
+- **Dynamic WAN IP with a DDNS name:** `BEACON_P2P_HOST_DNS=<your DDNS hostname>` (takes precedence over the IP settings). The node must resolve that name to the WAN IP (`dig +short <name>`); some filtering DNS services block free DDNS domains, so forward that one name to an unfiltered resolver (for Pi-hole: `server=/<name>/1.1.1.1` in `misc.dnsmasq_lines`). Prysm resolves the name only at start-up, so with the control page installed the watchdog restarts Prysm when the name's address and the advertised one differ (see the control page section).
 - **Static WAN IP:** `BEACON_P2P_HOST_IP=<the IP>`.
 
 If you do not open these ports on your router, your node will mostly only connect outward and will contribute less to the network.
@@ -605,7 +607,7 @@ On a VPS or cloud VM, `10.0.0.0/8` (and often `172.16.0.0/12`) is the **VPC**, n
 | Wallet RPC bind | `0.0.0.0` (`HTTP_ADDR` / `WS_ADDR`; set `127.0.0.1` for localhost-only) |
 | Beacon HTTP / gRPC | `127.0.0.1` (`BEACON_HTTP_HOST` / `BEACON_GRPC_HOST`) |
 | P2P ports | `30303` / `13000` / `12000` (`GETH_P2P_PORT`, `BEACON_P2P_TCP_PORT`, `BEACON_P2P_UDP_PORT`) |
-| Prysm public address | auto-detect (`BEACON_P2P_HOST_DNS` or `BEACON_P2P_HOST_IP`) |
+| Prysm public address | auto-detect (`BEACON_P2P_HOST_IP_AUTO=1`, `BEACON_P2P_HOST_IP` or `BEACON_P2P_HOST_DNS`) |
 | Geth IPC | disabled (`--ipcdisable`; admin APIs are not on the host filesystem) |
 | Geth cache | `1024` MB (`GETH_CACHE`) |
 | File descriptors | `nofile` 65535 (container ulimit) |

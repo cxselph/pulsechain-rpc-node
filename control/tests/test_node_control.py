@@ -359,12 +359,16 @@ class WatchdogTest(unittest.TestCase):
         self.resolved, self.advertised = ["198.51.100.7"], ["198.51.100.7"]
         nc.resolve_ipv4 = lambda name: self.resolved
         nc.advertised_ipv4 = lambda: self.advertised
+        self.old_wan, self.wan = nc.wan_ipv4, "198.51.100.7"
+        self.old_is_public = nc.is_public
+        nc.wan_ipv4 = lambda: self.wan
         self.containers({}, beacon_started=self.T - 3600)
 
     def tearDown(self):
         os.environ["PATH"] = self.old_path
         nc.peer_counts = self.old_peers
         nc.resolve_ipv4, nc.advertised_ipv4 = self.old_resolve, self.old_adv
+        nc.wan_ipv4 = self.old_wan
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def write(self, path, text):
@@ -535,6 +539,111 @@ class WatchdogTest(unittest.TestCase):
             self.assertNotIn("compose restart", self.calls_log())
         finally:
             nc.socket.getaddrinfo = old
+
+    # --- WAN IP mode (BEACON_P2P_HOST_IP_AUTO=1, no DNS name) ----------------------
+    # The real check only accepts public addresses; the fake returns test ones as given.
+    def env_text(self):
+        with open(os.path.join(self.tmp, ".env")) as fh:
+            return fh.read()
+
+    def test_wan_mode_first_switch_on_pins_the_ip(self):
+        self.write(os.path.join(self.tmp, ".env"), "# my settings\nHTTP_ADDR=127.0.0.1\nBEACON_P2P_HOST_IP_AUTO=1\n")
+        self.assertEqual(nc.watchdog(self.T), [])                    # seen once: wait
+        self.assertEqual(nc.watchdog(self.T + 60), [])               # not checked again yet
+        done = nc.watchdog(self.T + 300)                             # same answer 5 min later
+        self.assertEqual(done, [(True, "Prysm's public IP set to 198.51.100.7 (was not set): recreated Prysm")])
+        self.assertEqual(self.env_text(), "# my settings\nHTTP_ADDR=127.0.0.1\nBEACON_P2P_HOST_IP_AUTO=1\n"
+                                          "BEACON_P2P_HOST_IP=198.51.100.7\n")
+        log = self.calls_log()
+        self.assertIn("docker compose up -d --no-deps beacon", log)
+        self.assertNotRegex(log, r"(restart|up|stop)[^\n]*geth")   # go-pulse never touched
+        for m in range(6, 120):                                      # steady: nothing more
+            nc.watchdog(self.T + m * 60)
+        self.assertEqual(self.calls_log().count("compose up"), 1)
+
+    def test_wan_mode_follows_a_wan_change(self):
+        self.write(os.path.join(self.tmp, ".env"), "BEACON_P2P_HOST_IP_AUTO=1\nBEACON_P2P_HOST_IP=198.51.100.7\n")
+        self.assertEqual(nc.watchdog(self.T), [])
+        self.wan = "203.0.113.9"
+        self.assertEqual(nc.watchdog(self.T + 300), [])
+        done = nc.watchdog(self.T + 600)
+        self.assertEqual(done[0][1], "Prysm's public IP set to 203.0.113.9 (was 198.51.100.7): recreated Prysm")
+        self.assertIn("BEACON_P2P_HOST_IP=203.0.113.9\n", self.env_text())
+        self.assertNotIn("198.51.100.7", self.env_text())
+
+    def test_wan_mode_ignores_one_odd_answer_and_no_answer(self):
+        self.write(os.path.join(self.tmp, ".env"), "BEACON_P2P_HOST_IP_AUTO=1\nBEACON_P2P_HOST_IP=198.51.100.7\n")
+        self.wan = "203.0.113.9"; nc.watchdog(self.T)                 # odd once ...
+        self.wan = "198.51.100.7"; nc.watchdog(self.T + 300)          # ... then back
+        self.wan = None
+        for m in range(10, 60):                                       # Cloudflare unreachable
+            nc.watchdog(self.T + m * 60)
+        self.assertNotIn("compose up", self.calls_log())
+        self.assertIn("BEACON_P2P_HOST_IP=198.51.100.7", self.env_text())
+
+    def test_wan_mode_left_alone(self):
+        cases = {
+            "mode off": "BEACON_P2P_HOST_IP=198.51.100.7\n",
+            "a DNS name is set (that mode wins)": "BEACON_P2P_HOST_IP_AUTO=1\nBEACON_P2P_HOST_DNS=node.ddns.example\n",
+            "node stopped on purpose": "BEACON_P2P_HOST_IP_AUTO=1\n",
+        }
+        for why, env in cases.items():
+            with self.subTest(why):
+                for f in ("watchdog.json", "stopped.json", "../calls.log"):
+                    if os.path.exists(os.path.join(self.state, f)):
+                        os.remove(os.path.join(self.state, f))
+                self.write(os.path.join(self.tmp, ".env"), env)
+                if why == "node stopped on purpose":
+                    self.write(os.path.join(self.state, "stopped.json"), "{}")
+                self.wan = "203.0.113.9"
+                for m in range(0, 30):
+                    nc.watchdog(self.T + m * 60)
+                self.assertNotIn("compose up", self.calls_log())
+                self.assertEqual(self.env_text(), env)
+
+    def test_wan_mode_restarts_prysm_advertising_something_else(self):
+        """With the IP pinned, the address check compares against it (no DNS involved)."""
+        self.write(os.path.join(self.tmp, ".env"), "BEACON_P2P_HOST_IP_AUTO=1\nBEACON_P2P_HOST_IP=198.51.100.7\n")
+        nc.is_public = lambda ip: True   # test addresses stand in for public ones
+        try:
+            self.advertised = ["192.168.1.10"]
+            for m in range(0, 16):
+                nc.watchdog(self.T + m * 60)
+        finally:
+            nc.is_public = self.old_is_public
+        self.assertEqual(self.calls_log().count("compose restart beacon"), 1)
+        self.assertIn("instead of 198.51.100.7 (BEACON_P2P_HOST_IP)", self.history()[-1]["summary"])
+
+    def test_wan_ipv4_reads_cloudflare_trace(self):
+        nc.wan_ipv4 = self.old_wan
+        old = nc.urllib.request.urlopen
+
+        class Resp:
+            def __init__(self, body): self.body = body
+            def read(self, n): return self.body
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+        try:
+            nc.urllib.request.urlopen = lambda url, timeout=5: Resp(b"fl=1\nh=1.1.1.1\nip=1.1.1.1\nts=1\n")
+            self.assertEqual(nc.wan_ipv4(), "1.1.1.1")
+            for body in (b"ip=192.168.1.10\n", b"ip=2001:db8::1\n", b"ip=0.0.0.0\n", b"no ip here\n"):
+                nc.urllib.request.urlopen = lambda url, timeout=5, b=body: Resp(b)
+                self.assertIsNone(nc.wan_ipv4(), body)
+            def down(url, timeout=5):
+                raise OSError("unreachable")
+            nc.urllib.request.urlopen = down
+            self.assertIsNone(nc.wan_ipv4())
+        finally:
+            nc.urllib.request.urlopen = old
+
+    def test_set_env_value_keeps_the_rest(self):
+        path = os.path.join(self.tmp, "x.env")
+        self.write(path, "# BEACON_P2P_HOST_IP=example\nA=1\nBEACON_P2P_HOST_IP=1\nB=2\nBEACON_P2P_HOST_IP=2\n")
+        os.chmod(path, 0o600)
+        nc.set_env_value(path, "BEACON_P2P_HOST_IP", "9")
+        with open(path) as fh:
+            self.assertEqual(fh.read(), "# BEACON_P2P_HOST_IP=example\nA=1\nBEACON_P2P_HOST_IP=9\nB=2\n")
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
 
     def test_advertised_ipv4_reads_the_identity_endpoint(self):
         nc.advertised_ipv4 = self.old_adv
