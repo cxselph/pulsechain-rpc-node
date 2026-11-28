@@ -213,7 +213,7 @@ Graphs, history and email alerts for the node, all running on the node host and 
 | Prometheus (`127.0.0.1:9090`) | Scrapes go-pulse, Prysm and node_exporter every 15 s; keeps 30 days (`$DATA_DIR/monitoring/prometheus`) |
 | node_exporter (`127.0.0.1:9100`) | Host CPU, memory, disk, network |
 | `pulse-node-metrics` timer | Every 30 s, a small read-only helper asks go-pulse and Prysm what `status.sh` asks (sync, blocks, peers, `el_offline`) and writes it for node_exporter. It runs as an unprivileged systemd `DynamicUser` that can only talk to localhost. |
-| Grafana (`127.0.0.1:3000/grafana/`) | Dashboards ("PulseChain node overview", "Validator readiness", "Validator", "Node Exporter Full") and alerts by email |
+| Grafana (`127.0.0.1:3000/grafana/`) | Dashboards ("PulseChain node overview", "Uptime", "Validator", "Node Exporter Full") and alerts by email |
 
 **Install** (after the node is running):
 
@@ -225,15 +225,15 @@ nano monitoring/.env             # SMTP server/user/password, sender, ALERT_EMAI
 
 **Open Grafana** from your computer through an SSH tunnel: `ssh -L 3000:127.0.0.1:3000 <user>@<node>`, then http://localhost:3000/grafana/ (user `admin`). Send a test email under Alerting → Contact points → email → Test.
 
-**Validator readiness.** Prometheus records readiness signals every minute (`monitoring/prometheus/rules.yml`, unit-tested with `promtool`):
+**Uptime.** Prometheus records uptime signals every minute (`monitoring/prometheus/rules.yml`, unit-tested with `promtool`):
 - **synced:** both clients up, go-pulse not syncing, beacon ≤ 2 slots behind, newest block under a minute old (`eth_syncing` alone can say "not syncing" while the node has stopped following the chain)
 - **peers:** go-pulse ≥ 25, Prysm ≥ 30
 - **clock:** synchronized and within 0.5 s
 - **ready:** all three at once
 
-The 30-day bar: **30 clean days** (no outage over an hour, meaning an hour with no ready minute or, with the host or Prometheus off, no data) with **ready ≥ 99.5%** of the last 30 days, plus the checks by hand (including that no outage needed a fix by hand). A planned reboot or UPS test doesn't start the 30 days over. Clean days start counting when the rules are first installed.
+The **uptime counter** is the days since the last outage over an hour (an hour with no ready minute or, with the host or Prometheus off, no data). A planned reboot or UPS test doesn't reset it. It keeps counting past Prometheus' 45-day retention: the start of the current stretch (`pulse:clean_since`) is carried forward minute to minute by its own rule. It starts counting when the rules are first installed. (It began as a 30-day readiness bar before running a validator: 30 such days with ready ≥ 99.5%.)
 
-The **Validator readiness** dashboard shows ready-now, **clean days** toward 30 (days since the last outage over an hour; short planned reboots don't reset them), ready % over 30 days (goal ≥ 99.5%), 30-day uptime / downtime / outages, peers and inbound peers, clock offset, memory / swap / I/O headroom and chain-disk days left, the last reboot's resync time, plus the checks that have to be done by hand (drive wear, reboot drills, UPS, key plan). Prometheus keeps 45 days, so the 30-day window is always complete.
+The **Uptime** dashboard shows ready-now, **days without an outage** (open-ended), ready % over 30 days, 30-day uptime / downtime / outages, peers and inbound peers, clock offset, memory / swap / I/O headroom and chain-disk days left, and the last reboot's resync time. Prometheus keeps 45 days, so the 30-day window is always complete.
 
 **Alerts** (email, repeated every 12 h while active): go-pulse or Prysm not answering, a scrape target down, the status helper stopped, initial sync stalled for 1 h, the newest block over 2 minutes old for 3 minutes (once the node has been synced in the last 2 days; it doesn't rely on `eth_syncing`), beacon more than 50 slots behind, fewer than 5 peers, beacon reports go-pulse offline after sync, a disk over 85%, chain disk full within 30 days at the current rate, and a client restarting repeatedly, the clock out of sync for 15 min, and no inbound peers for 6 h after the initial sync (port forwards broken).
 
@@ -243,7 +243,7 @@ The **Validator readiness** dashboard shows ready-now, **clean days** toward 30 
 
 **What these alerts can't see.** Grafana runs on the node host, so it can't email you when that host is off, or its network is down. Run an outside check on another machine for that (one that alerts when `https://<host>` stops answering, or its newest block gets old).
 
-**Resync after a reboot.** The status helper notes when the VM booted, when both clients answered again, and when the node was back in sync (go-pulse not syncing with its newest block under a minute old, Prysm within 2 slots). After each reboot of the VM or the host, you get **one report email** with those times, the boot-to-synced time against the 15-minute target, and the whole outage including shutdown. If it isn't back in sync 15 minutes after boot, a warning email goes out right away. The Validator readiness dashboard shows the last reboot's times. Times are accurate to the helper's 30-second interval. Only reboots are timed. Restarting the containers alone isn't.
+**Resync after a reboot.** The status helper notes when the VM booted, when both clients answered again, and when the node was back in sync (go-pulse not syncing with its newest block under a minute old, Prysm within 2 slots). After each reboot of the VM or the host, you get **one report email** with those times, the boot-to-synced time against the 15-minute target, and the whole outage including shutdown. If it isn't back in sync 15 minutes after boot, a warning email goes out right away. The Uptime dashboard shows the last reboot's times. Times are accurate to the helper's 30-second interval. Only reboots are timed. Restarting the containers alone isn't.
 
 **Password recovery.** Lost the Grafana password? Run `./monitoring/reset-grafana-password.sh` on the node. No old password is needed. Lost the SMTP password? Create a new one with your provider, update `monitoring/.env`, then run `./monitoring/restart.sh`.
 
@@ -314,7 +314,7 @@ A phone-friendly page, served through the HTTPS front end, that shows node healt
 
 - **Status:** a green / yellow / red banner; sync progress (with an ETA if monitoring is installed); peers; beacon; disk; Debian updates; go-pulse / Prysm versions; the fork commit; and whether `main` has updates (with the commit list and any image-pin changes). It refreshes on its own.
 - **Wallet settings:** network name, RPC URL (`https://<host>`), chain ID 369, symbol, explorer and WebSocket, each with a Copy button. In a browser with MetaMask (desktop extension or MetaMask's in-app browser), **Add to MetaMask** fills them in.
-- **Validator readiness** (if monitoring is installed): ready now and which part fails, clean days toward 30, ready % (goal 99.5%), 30-day uptime, downtime, outages and inbound peers.
+- **Uptime** (if monitoring is installed): days without an outage over an hour and since when, ready now and which part fails, ready %, 30-day uptime, downtime, outages and inbound peers.
 - **Validator** (once `validator/` is set up): switched off, stopped, doppelganger wait or attesting; status, balance, slots since the last attestation, target votes over 24 h, slashing-protection refusals and the fee recipient (numbers from the monitoring stack). A switched-on validator that isn't running, one that's missing attestations, slashed or exiting, or slashing protection refusing to sign turns the banner red. Switching it on stays an SSH step (`sudo ./validator/enable.sh`).
 - **Validator key check** (`/validator/check`, the **Check deposits** and **Check status & withdrawal** buttons on the Validator card, also while it's switched off): read-only. It asks the local beacon state for the key (status such as Pending or Active, index, balance, activation epochs) and scans the deposit contract (`0x3693…3693`) for the last ~3.5 days, because a new deposit reaches the beacon state only after up to about 12 hours. It decodes the withdrawal credentials and compares them with your address. Before a deposit, the answer you want is "No deposit for this key yet". A deposit for your key that pays anywhere else turns the page red. Set `VALIDATOR_PUBKEYS` (from `deposit_data-*.json`) and optionally `VALIDATOR_WITHDRAWAL_ADDRESS` in `control/.env`. Without the address it compares with the fee recipient. Any key can also be pasted on the page.
 - **Console** (`/console`): the last 500 lines of go-pulse and Prysm logs, updating every 3 s, with the sync numbers on top, a "sync lines only" filter, pause, and warnings/errors coloured. It's read-only. A separate `node-control-logs` service follows `docker logs` as the repo owner and keeps those lines in `/var/lib/node-control/state/live/`, so the page still has no Docker access.

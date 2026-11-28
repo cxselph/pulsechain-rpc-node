@@ -1,15 +1,15 @@
-# Validator readiness signals, evaluated every minute. Each is a single
-# unlabeled 0/1 series (missing data counts as 0), so dashboards can average
-# and count them. The bar (tune here if needed):
+# Node uptime signals, evaluated every minute. Each is a single unlabeled 0/1
+# series (missing data counts as 0), so dashboards can average and count them.
+# "Ready" (tune here if needed):
 #   synced  both clients answering, go-pulse not syncing, beacon <= 2 slots behind,
 #           newest go-pulse block under a minute old
 #   peers   go-pulse >= 25 and Prysm >= 30
 #   clock   kernel clock synchronized and within 0.5 s
 #   ready   all three at once
-# The 30-day bar on top of these (dashboard, control page, promtool test):
-# "clean days" since the last outage over an hour (an hour with no ready
-# minute, or no data at all), and ready >= 99.5% of the last 30 days. Short
-# planned reboots don't reset it.
+# The uptime counter (dashboard, control page, promtool test) is the days since
+# the last outage over an hour (an hour with no ready minute, or no data at
+# all). Short planned reboots don't reset it. It began as the 30-day validator
+# readiness bar (met 2026-11).
 groups:
   - name: pulse-readiness
     interval: 1m
@@ -39,5 +39,15 @@ groups:
       # minutes they have run (so they start at 0 when first installed).
       - record: pulse:clean_watch
         expr: vector(1)
+      # When the current stretch without a long outage began (Unix seconds). Carried
+      # forward by this rule itself, so the counter keeps going past Prometheus'
+      # 45-day retention. Order: an outage right now; else the previous value;
+      # else (first run) the last outage still in history; else when history starts.
+      - record: pulse:clean_since
+        expr: >-
+          max(pulse:long_outage_at)
+          or max(last_over_time(pulse:clean_since[1h]))
+          or max(max_over_time(pulse:long_outage_at[45d]))
+          or (time() - 60 * max(count_over_time(pulse:clean_watch[45d])))
       - record: pulse:inbound_peers
         expr: max(p2p_peers_inbound{job="go-pulse"}) or vector(0)

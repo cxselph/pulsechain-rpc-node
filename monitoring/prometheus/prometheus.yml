@@ -5,7 +5,7 @@ global:
   scrape_interval: 15s
   evaluation_interval: 15s
 
-# Validator readiness signals (pulse:ready and friends).
+# Node uptime signals (pulse:ready and friends).
 rule_files:
   - /etc/prometheus/rules.yml
 
