@@ -448,7 +448,7 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: 'The VM booted over 15 minutes ago and the node is still not back in sync. The report email follows once it is.'
-          description: 'Check ./status.sh (peers, sync distance) and ./logs.sh. The Validator readiness dashboard shows the resync time once it finishes.'
+          description: 'Check ./status.sh (peers, sync distance) and ./logs.sh. The Uptime dashboard shows the resync time once it finishes.'
   # Validator (validator/). Every rule is gated on pulse_validator_enabled, which the
   # status helper sets from the ENABLED marker, so nothing fires while it's switched off.
   # The expressions are unit-tested in tests/promtool/validator_alerts_test.yml.

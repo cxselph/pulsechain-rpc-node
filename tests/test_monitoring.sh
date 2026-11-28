@@ -76,7 +76,7 @@ fi
 rules="${MON}/grafana/provisioning/alerting/rules.yml"
 n_rules="$(grep -c '^      - uid: pulse-' "${rules}")"
 grep -q -- '--storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-45d}' "${compose}" && grep -qx 'PROMETHEUS_RETENTION=45d' "${MON}/.env.example" \
-  && pass "Prometheus keeps 45 days (a full 30-day readiness window)" || fail "Prometheus retention should default to 45d"
+  && pass "Prometheus keeps 45 days (a full 30-day uptime window)" || fail "Prometheus retention should default to 45d"
 for uid in pulse-clock pulse-no-inbound pulse-resync-report pulse-resync-slow; do
   grep -q "uid: ${uid}$" "${rules}" && pass "alert ${uid} present" || fail "alert ${uid} missing"
 done
@@ -112,19 +112,19 @@ done
 pass ".env.example lists the SMTP and recipient settings"
 if git -C "${ROOT}" check-ignore -q monitoring/.env; then pass "monitoring/.env is gitignored"; else fail "monitoring/.env must be gitignored (it holds the SMTP password)"; fi
 
-# The disk-forecast expression promtool tests (readiness_test.yml) must be the one Grafana runs.
-disk_expr="$(grep -A1 'Chain disk forecast' "${ROOT}/tests/promtool/readiness_test.yml" >/dev/null && grep -m1 -oE "count\(predict_linear.*\)'$" "${ROOT}/tests/promtool/readiness_test.yml" | sed "s/'\$//; s/''/'/g")"
+# The disk-forecast expression promtool tests (disk_test.yml) must be the one Grafana runs.
+disk_expr="$(grep -A1 'Chain disk forecast' "${ROOT}/tests/promtool/disk_test.yml" >/dev/null && grep -m1 -oE "count\(predict_linear.*\)'$" "${ROOT}/tests/promtool/disk_test.yml" | sed "s/'\$//; s/''/'/g")"
 if [[ -n "${disk_expr}" ]] && grep -qF "expr: '${disk_expr}'" "${rules}"; then
   pass "disk forecast rule matches its promtool test"
 else
-  fail "disk forecast expression in rules.yml differs from tests/promtool/readiness_test.yml"
+  fail "disk forecast expression in rules.yml differs from tests/promtool/disk_test.yml"
 fi
 # Same for the dashboard's "Chain disk days left" tile.
 tile_expr="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print([p for p in d["panels"] if p.get("title")=="Chain disk days left"][0]["targets"][0]["expr"])' "${MON}/grafana/dashboards/validator-readiness.json" 2>/dev/null)"
-if [[ -n "${tile_expr}" ]] && grep -qF "count((${tile_expr}) " "${ROOT}/tests/promtool/readiness_test.yml"; then
+if [[ -n "${tile_expr}" ]] && grep -qF "count((${tile_expr}) " "${ROOT}/tests/promtool/disk_test.yml"; then
   pass "disk days-left tile matches its promtool test"
 else
-  fail "Chain disk days left expression in validator-readiness.json differs from tests/promtool/readiness_test.yml"
+  fail "Chain disk days left expression in validator-readiness.json differs from tests/promtool/disk_test.yml"
 fi
 
 # Same for the head-age alert (pulse-head-stalled).
@@ -135,13 +135,13 @@ else
   fail "pulse-head-stalled expression in rules.yml differs from tests/promtool/readiness_test.yml"
 fi
 
-# The dashboard's "Clean days" tile, the control page and the promtool test use one expression.
-clean_expr="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print([p for p in d["panels"] if p.get("title")=="Clean days"][0]["targets"][0]["expr"])' "${MON}/grafana/dashboards/validator-readiness.json" 2>/dev/null)"
+# The dashboard's "Days without an outage" tile, the control page and the promtool test use one expression.
+clean_expr="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print([p for p in d["panels"] if p.get("title")=="Days without an outage"][0]["targets"][0]["expr"])' "${MON}/grafana/dashboards/validator-readiness.json" 2>/dev/null)"
 if [[ -n "${clean_expr}" ]] && grep -qF "\"clean_days\": \"${clean_expr}\"" "${ROOT}/control/app/control.py" \
    && grep -qF "round((${clean_expr}) * 1440)" "${ROOT}/tests/promtool/readiness_test.yml"; then
-  pass "clean days: dashboard, control page and promtool test agree"
+  pass "uptime counter: dashboard, control page and promtool test agree"
 else
-  fail "Clean days expression differs between validator-readiness.json, control/app/control.py and readiness_test.yml"
+  fail "Uptime counter expression differs between validator-readiness.json, control/app/control.py and readiness_test.yml"
 fi
 
 # --- Validator alerts: tested in promtool, and silent while switched off ----------
@@ -173,10 +173,16 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     fail "promtool check config failed"
   fi
   if docker run --rm --entrypoint promtool -v "${MON}/prometheus:/rules:ro" -v "${ROOT}/tests/promtool:/t:ro" "${prom_image}" test rules /t/readiness_test.yml >/dev/null 2>&1; then
-    pass "promtool test rules: readiness signals, clean days, downtime, outages"
+    pass "promtool test rules: uptime signals, uptime counter, downtime, outages"
   else
     docker run --rm --entrypoint promtool -v "${MON}/prometheus:/rules:ro" -v "${ROOT}/tests/promtool:/t:ro" "${prom_image}" test rules /t/readiness_test.yml || true
-    fail "readiness rule tests failed"
+    fail "uptime rule tests failed"
+  fi
+  if docker run --rm --entrypoint promtool -v "${ROOT}/tests/promtool:/t:ro" "${prom_image}" test rules /t/disk_test.yml >/dev/null 2>&1; then
+    pass "promtool test rules: chain disk forecast and days left"
+  else
+    fail "promtool chain disk tests failed:"
+    docker run --rm --entrypoint promtool -v "${ROOT}/tests/promtool:/t:ro" "${prom_image}" test rules /t/disk_test.yml || true
   fi
   if docker run --rm --entrypoint promtool -v "${ROOT}/tests/promtool:/t:ro" "${prom_image}" test rules /t/validator_alerts_test.yml >/dev/null 2>&1; then
     pass "promtool test rules: validator alerts"

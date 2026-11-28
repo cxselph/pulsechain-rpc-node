@@ -57,7 +57,7 @@ ACTIONS = {
     "stop-node": ("Stop the node",
                   "Stops go-pulse and Prysm and leaves them stopped, even across a reboot, until you press "
                   "Start node. Wallets using this RPC stop working, the downtime counts against uptime (over an "
-                  "hour restarts the readiness clock), and Grafana will email a node-down alert."),
+                  "hour resets the uptime counter), and Grafana will email a node-down alert."),
     "start-node": ("Start the node", "Starts go-pulse and Prysm. They catch up with the chain within a few minutes."),
     "stop-validator": ("Stop the validator",
                        "Stops the validator client and leaves it stopped, even across a reboot or a node restart, "
@@ -78,14 +78,15 @@ WHILE_STOPPED = {"start-node", "check-updates"}
 CHAIN = {"name": "PulseChain", "chain_id": 369, "symbol": "PLS", "decimals": 18,
          "explorer": "https://scan.pulsechain.com"}
 
-# Validator readiness, from the Prometheus recording rules in monitoring/.
+# Node uptime, from the Prometheus recording rules in monitoring/.
 READINESS_QUERIES = {
     "ready": "pulse:ready",
     "synced": "pulse:synced",
     "peers_ok": "pulse:peers_ok",
     "clock_ok": "pulse:clock_ok",
-    # Same expression as the dashboard's "Clean days" tile (tests/test_monitoring.sh checks).
-    "clean_days": "(time() - max_over_time(pulse:long_outage_at[45d])) / 86400 or count_over_time(pulse:clean_watch[45d]) / 1440",
+    # Same expression as the dashboard's "Days without an outage" tile (tests/test_monitoring.sh checks).
+    "clean_days": "(time() - max(pulse:clean_since)) / 86400",
+    "clean_since": "max(pulse:clean_since)",
     "ready_pct": "avg_over_time(pulse:ready[30d]) * 100",
     "uptime_pct": "avg_over_time(pulse:both_up[30d]) * 100",
     "downtime_min": "round((1 - avg_over_time(pulse:both_up[30d])) * count_over_time(pulse:both_up[30d]))",
@@ -168,6 +169,7 @@ def create_app(config=None):
     app.add_template_filter(fmt_bytes, "bytes")
     app.add_template_filter(fmt_num, "num")
     app.add_template_filter(fmt_ago, "ago")
+    app.add_template_filter(fmt_day, "day")
     # Caddy on 127.0.0.1 is the only client; trust its one X-Forwarded-For hop.
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
@@ -441,7 +443,7 @@ def prom_scalar(expr):
 
 
 def readiness():
-    """Validator readiness numbers; None when monitoring isn't installed. Cached 60 s."""
+    """Uptime numbers; None when monitoring isn't installed. Cached 60 s."""
     if _readiness_cache["data"] is not None and time.time() - _readiness_cache["at"] < 60:
         return _readiness_cache["data"] or None
     data = {}
@@ -915,6 +917,14 @@ def fmt_num(n):
     try:
         return f"{int(n):,}"
     except (TypeError, ValueError):
+        return "—"
+
+
+def fmt_day(epoch):
+    """Unix seconds -> YYYY-MM-DD (UTC), or "—"."""
+    try:
+        return datetime.fromtimestamp(float(epoch), timezone.utc).strftime("%Y-%m-%d")
+    except (TypeError, ValueError, OverflowError, OSError):
         return "—"
 
 

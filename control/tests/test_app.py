@@ -29,7 +29,7 @@ def fake_status(**over):
                             "head_short": "abc1234", "rollback_to": None, "blocked_reasons": []},
                    "containers": {"pulse-geth": {"running": True, "status": "running"}}, "system": {}},
         "running": None, "queued": 0, "history": [],
-        "readiness": {"ready": 0.0, "synced": 0.0, "peers_ok": 1.0, "clock_ok": 1.0, "clean_days": 0.0, "ready_pct": 99.2,
+        "readiness": {"ready": 0.0, "synced": 0.0, "peers_ok": 1.0, "clock_ok": 1.0, "clean_days": 0.0, "clean_since": 1_764_000_000.0, "ready_pct": 99.2,
                       "uptime_pct": 99.9, "downtime_min": 12.0, "outages": 1.0, "history_days": 3.5, "inbound_avg": 4.2},
     }
     for k, v in over.items():
@@ -478,10 +478,16 @@ class AppTest(unittest.TestCase):
     def test_readiness_card(self):
         self.login()
         html = self.c.get("/fragment/status", base_url=BASE).get_data(as_text=True)
-        self.assertIn("Validator readiness", html); self.assertIn("Not ready", html)
-        self.assertIn("0.0 of 30 clean days", html); self.assertIn("99.90%", html)
-        self.assertIn("99.20% · goal 99.5%", html)  # ready % below the goal is marked
+        self.assertIn("<h2>Uptime</h2>", html); self.assertNotIn("Validator readiness", html)
+        self.assertIn('<span class="bad">0.0 days</span>', html); self.assertIn("not ready", html)
+        self.assertIn("since 2025-11-24", html); self.assertNotIn("of 30 clean days", html)
+        self.assertIn("99.90%", html); self.assertNotIn("goal", html)
         self.assertRegex(html, r'<dd class="bad">99\.20%'); self.assertIn("12 min down, 1 outage", html)
+        self.assertIn("3.5 of 30 days recorded", html)
+        # Past a week it's green, and it keeps counting past 30 (no cap).
+        self.status = fake_status(readiness=dict(self.status["readiness"], clean_days=41.26, history_days=30.0))
+        html = self.c.get("/fragment/status", base_url=BASE).get_data(as_text=True)
+        self.assertIn('<span class="good">41.3 days</span>', html); self.assertNotIn("days recorded", html)
         self.status = fake_status(readiness=None)
         html = self.c.get("/fragment/status", base_url=BASE).get_data(as_text=True)
         self.assertIn("./monitoring/install.sh", html)
