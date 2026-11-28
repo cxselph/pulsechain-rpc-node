@@ -120,6 +120,13 @@ services:
       - --p2p-tcp-port=${BEACON_P2P_TCP_PORT:-13000}
       - --p2p-udp-port=${BEACON_P2P_UDP_PORT:-12000}
       - --p2p-max-peers=150
+      # Public address Prysm advertises to peers. Empty = auto-detect, which can
+      # settle on the LAN IP behind NAT (then nobody can dial in: inbound=0).
+      # Set BEACON_P2P_HOST_DNS (a DDNS name for a dynamic WAN IP) or
+      # BEACON_P2P_HOST_IP (a static one) in .env. Resolved once at start-up;
+      # the watchdog restarts Prysm when the name's address changes.
+      - --p2p-host-dns=${BEACON_P2P_HOST_DNS:-}
+      - --p2p-host-ip=${BEACON_P2P_HOST_IP:-}
       # Prometheus metrics (localhost only): /metrics. Prysm enables this by default;
       # pinned here so the bind address never drifts.
       - --monitoring-host=127.0.0.1

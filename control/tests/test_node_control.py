@@ -284,11 +284,16 @@ class WatchdogTest(unittest.TestCase):
         self.old_peers = nc.peer_counts
         self.peers = (50, 40)
         nc.peer_counts = lambda: self.peers
+        self.old_resolve, self.old_adv = nc.resolve_ipv4, nc.advertised_ipv4
+        self.resolved, self.advertised = ["198.51.100.7"], ["198.51.100.7"]
+        nc.resolve_ipv4 = lambda name: self.resolved
+        nc.advertised_ipv4 = lambda: self.advertised
         self.containers({}, beacon_started=self.T - 3600)
 
     def tearDown(self):
         os.environ["PATH"] = self.old_path
         nc.peer_counts = self.old_peers
+        nc.resolve_ipv4, nc.advertised_ipv4 = self.old_resolve, self.old_adv
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def write(self, path, text):
@@ -389,6 +394,69 @@ class WatchdogTest(unittest.TestCase):
                 for m in range(0, c.get("minutes", 30)):
                     nc.watchdog(self.T + m * 60)
                 self.assertNotIn("compose restart", self.calls_log())
+
+    # --- Prysm's advertised address ----------------------------------------------
+    def set_dns(self, name="node.ddns.example"):
+        self.write(os.path.join(self.tmp, ".env"), f"BEACON_P2P_HOST_DNS={name}\n")
+
+    def test_prysm_restarted_when_it_advertises_the_lan_ip(self):
+        self.set_dns()
+        self.advertised = ["172.31.5.151"]
+        self.assertEqual(nc.watchdog(self.T), [])            # starts counting
+        self.assertEqual(nc.watchdog(self.T + 600), [])      # 10 min: not yet
+        done = nc.watchdog(self.T + 900)
+        self.assertEqual(len(done), 1); self.assertTrue(done[0][0])
+        self.assertIn("Prysm advertised 172.31.5.151 instead of 198.51.100.7 (node.ddns.example)",
+                      self.history()[-1]["summary"])
+        self.assertIn("docker compose restart beacon", self.calls_log())
+        for m in range(16, 75):                              # no second restart within the hour
+            nc.watchdog(self.T + m * 60)
+        self.assertEqual(self.calls_log().count("compose restart beacon"), 1)
+
+    def test_prysm_restarted_after_a_wan_ip_change(self):
+        self.set_dns()
+        self.resolved = ["203.0.113.9"]                      # DDNS moved; Prysm still has the old IP
+        for m in range(0, 16):
+            nc.watchdog(self.T + m * 60)
+        self.assertEqual(self.calls_log().count("compose restart beacon"), 1)
+
+    def test_prysm_address_left_alone(self):
+        cases = {
+            "no BEACON_P2P_HOST_DNS set": dict(dns=None, adv=["172.31.5.151"]),
+            "advertised address matches": dict(adv=["172.31.5.151", "198.51.100.7"]),
+            "name doesn't resolve (DNS problem, not Prysm's)": dict(res=None, adv=["172.31.5.151"]),
+            "Prysm not answering": dict(adv=None),
+            "Prysm only just started": dict(adv=["172.31.5.151"], started=self.T - 60, minutes=20),
+            "node stopped on purpose": dict(adv=["172.31.5.151"], stopped=True),
+        }
+        for why, c in cases.items():
+            with self.subTest(why):
+                for f in ("watchdog.json", "stopped.json", "../calls.log", "../.env"):
+                    if os.path.exists(os.path.join(self.state, f)):
+                        os.remove(os.path.join(self.state, f))
+                if c.get("dns", "x") is not None:
+                    self.set_dns()
+                if c.get("stopped"):
+                    self.write(os.path.join(self.state, "stopped.json"), "{}")
+                self.resolved = c.get("res", ["198.51.100.7"])
+                self.advertised = c["adv"]
+                self.containers({}, beacon_started=c.get("started", self.T - 3600))
+                for m in range(0, c.get("minutes", 30)):
+                    nc.watchdog(self.T + m * 60)
+                self.assertNotIn("compose restart", self.calls_log())
+
+    def test_advertised_ipv4_reads_the_identity_endpoint(self):
+        nc.advertised_ipv4 = self.old_adv
+        old = nc.fetch_json
+        try:
+            nc.fetch_json = lambda url, body=None: {"data": {
+                "p2p_addresses": ["/ip4/172.31.5.151/tcp/13000/p2p/16Uiu2HAm"],
+                "discovery_addresses": ["/ip4/198.51.100.7/udp/12000/p2p/16Uiu2HAm"]}}
+            self.assertEqual(nc.advertised_ipv4(), ["172.31.5.151", "198.51.100.7"])
+            nc.fetch_json = lambda url, body=None: None
+            self.assertIsNone(nc.advertised_ipv4())
+        finally:
+            nc.fetch_json = old
 
     def test_skips_while_an_action_holds_the_lock(self):
         self.peers = (50, 0)

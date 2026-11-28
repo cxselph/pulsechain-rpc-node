@@ -327,9 +327,10 @@ A phone-friendly page, served through the HTTPS front end, that shows node healt
   - Stop node (asks for the control page password again) / Start node. A stopped node stays down, even across reboots, until Start, and the page shows a red "stopped on purpose" banner. Wrong passwords count toward the sign-in lockout.
   - Stop validator (asks for the password again) / Start validator, on the Validator card. A validator stopped here stays down across reboots and node restarts until Start validator; Stop node stops it too, and Start node brings it back only if it was running. Start validator only works for a switched-on validator.
 
-**Watchdog.** A `node-control-watchdog` timer runs the same helper every minute to fix two things that don't recover on their own when the network comes up late after a boot (seen when the host's link was down for its first minutes):
+**Watchdog.** A `node-control-watchdog` timer runs the same helper every minute to fix things that don't recover on their own, two of them seen when the network came up late after a boot (the host's link was down for its first minutes):
 - **A container that started without a DNS server.** Containers on the host network copy `/etc/resolv.conf` when they start. If DHCP hadn't written a nameserver yet (the Docker drop-in only waits 60 s), the copy stays empty. For Grafana that means every alert email fails with `lookup … on [::1]:53`. Once the host has a nameserver, the watchdog restarts any `pulse-*` container whose copy has none, at most once an hour each. It never restarts go-pulse or Prysm for this.
 - **Prysm stuck at 0 peers.** If Prysm has been up for 10 minutes and had 0 peers for 10 minutes while go-pulse has peers (so the network itself works), it restarts Prysm (with its normal 5-minute clean shutdown), at most once an hour.
+- **Prysm advertising the wrong address** (only with `BEACON_P2P_HOST_DNS` set). Prysm looks the name up once, at start-up. If for 15 minutes none of the addresses it advertises (`/eth/v1/node/identity`) match what the name resolves to now, for example after the WAN IP changed, it restarts Prysm, at most once an hour. If the name doesn't resolve, it does nothing (that's a DNS problem, not Prysm's).
 
 It skips a turn while an action is running, and leaves a node that was stopped on purpose alone. Whatever it does shows under **Recent actions** on the page (and in `./control/status.sh`) as "Watchdog", with a log.
 
@@ -541,6 +542,16 @@ You must log into your router and forward the ports above to the local IP of the
 **Every router is different.**  
 Look up your exact make and model, or ask an AI with the model name for step-by-step instructions. We cannot give universal router instructions.
 
+**Tell Prysm your public address.** Behind a home router, Prysm works out its public IP from what peers report, and it can settle on the LAN IP instead (seen after a host update: it advertised `192.168.x.x`/`172.x.x.x`, so inbound peers stayed at 0 although the forwards were fine). Check what it advertises:
+
+```bash
+curl -s http://127.0.0.1:3500/eth/v1/node/identity | python3 -m json.tool | grep /ip4/
+```
+
+If that shows a private address, set it in `.env`, then `./restart.sh`:
+- **Dynamic WAN IP:** `BEACON_P2P_HOST_DNS=<your DDNS hostname>`. The node must resolve that name to the WAN IP (`dig +short <name>`); some filtering DNS services block free DDNS domains, so forward that one name to an unfiltered resolver (for Pi-hole: `server=/<name>/1.1.1.1` in `misc.dnsmasq_lines`). Prysm resolves the name only at start-up, so with the control page installed the watchdog restarts Prysm when the name's address and the advertised one differ (see the control page section).
+- **Static WAN IP:** `BEACON_P2P_HOST_IP=<the IP>`.
+
 If you do not open these ports on your router, your node will mostly only connect outward and will contribute less to the network.
 
 Opening inbound P2P is one of the highest-impact things you can do for both your own node performance and the health of PulseChain.
@@ -592,6 +603,7 @@ On a VPS or cloud VM, `10.0.0.0/8` (and often `172.16.0.0/12`) is the **VPC**, n
 | Wallet RPC bind | `0.0.0.0` (`HTTP_ADDR` / `WS_ADDR`; set `127.0.0.1` for localhost-only) |
 | Beacon HTTP / gRPC | `127.0.0.1` (`BEACON_HTTP_HOST` / `BEACON_GRPC_HOST`) |
 | P2P ports | `30303` / `13000` / `12000` (`GETH_P2P_PORT`, `BEACON_P2P_TCP_PORT`, `BEACON_P2P_UDP_PORT`) |
+| Prysm public address | auto-detect (`BEACON_P2P_HOST_DNS` or `BEACON_P2P_HOST_IP`) |
 | Geth IPC | disabled (`--ipcdisable`; admin APIs are not on the host filesystem) |
 | Geth cache | `1024` MB (`GETH_CACHE`) |
 | File descriptors | `nofile` 65535 (container ulimit) |

@@ -11,7 +11,8 @@ repo owner, which:
   refresh   writes status.json (git/update state, containers, Debian updates)
             for the page to read. Also run by a timer.
   watchdog  run every minute by a timer: restarts a container that started
-            without a DNS server, and Prysm when it is stuck at 0 peers.
+            without a DNS server, and Prysm when it is stuck at 0 peers or
+            advertises a different address than BEACON_P2P_HOST_DNS resolves to.
             What it does shows in the page's history.
 
 "apply-update" only fast-forwards to what is already merged on origin/main,
@@ -23,6 +24,7 @@ import io
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import tarfile
@@ -701,11 +703,74 @@ def check_prysm(wd, log, t):
     return [(ok, f"Prysm stuck at 0 peers: {summary}")]
 
 
+# --- Prysm's advertised address -----------------------------------------------
+# Behind NAT, Prysm's own guess at its public IP once settled on the LAN IP and
+# kept it: peers were told to dial 172.31.x.x, so inbound stayed at 0 for good
+# while a few outbound peers made it look alive. BEACON_P2P_HOST_DNS fixes that,
+# but Prysm resolves the name only at start-up, so after a WAN IP change it
+# advertises the old address until restarted. This restarts it then.
+ADDR_WRONG_FOR = 900        # advertised address wrong this long (and Prysm up this long) ...
+ADDR_RESTART_EVERY = 3600   # ... gets a restart, at most this often
+IP4_RE = re.compile(r"/ip4/([0-9.]+)/")
+
+
+def resolve_ipv4(name):
+    """The IPv4 addresses a host name resolves to here, or None if it doesn't."""
+    try:
+        infos = socket.getaddrinfo(name, None, socket.AF_INET, socket.SOCK_STREAM)
+    except (OSError, UnicodeError):
+        return None
+    return sorted({i[4][0] for i in infos}) or None
+
+
+def advertised_ipv4():
+    """IPv4 addresses in Prysm's p2p/discovery addresses, or None if it didn't answer."""
+    ident = fetch_json(BEACON_URL + "/eth/v1/node/identity")
+    try:
+        data = ident["data"]
+        addrs = list(data.get("p2p_addresses") or []) + list(data.get("discovery_addresses") or [])
+    except (TypeError, KeyError, AttributeError):
+        return None
+    return sorted({ip for a in addrs for ip in IP4_RE.findall(str(a) + "/")})
+
+
+def check_prysm_address(wd, log, t):
+    """Restart Prysm when it advertises an address other than what BEACON_P2P_HOST_DNS resolves to."""
+    name = env_value(os.path.join(REPO, ".env"), "BEACON_P2P_HOST_DNS")
+    if not name:
+        wd["addr_wrong_since"] = None
+        return []
+    beacon = container_status().get("pulse-beacon", {})
+    want = resolve_ipv4(name)
+    have = advertised_ipv4()
+    # Unknown either side (DNS down, Prysm busy): no verdict, keep any running count.
+    if want is None or have is None:
+        return []
+    wrong = (not os.path.exists(state("stopped.json")) and beacon.get("running")
+             and started_ago(beacon.get("started_at"), t) >= PRYSM_ZERO_FOR
+             and not set(want) & set(have))
+    if not wrong:
+        wd["addr_wrong_since"] = None
+        return []
+    since = wd.get("addr_wrong_since") or t
+    wd["addr_wrong_since"] = since
+    if t - since < ADDR_WRONG_FOR or t - wd.get("addr_restarted", 0) < ADDR_RESTART_EVERY:
+        return []
+    log.append(f"Prysm advertises {', '.join(have) or 'no IPv4 address'}, but {name} "
+               f"resolves to {', '.join(want)} (for {int(t - since) // 60} min).")
+    ok, summary = act_restart(["beacon"])(log)
+    wd["addr_restarted"], wd["addr_wrong_since"] = t, None
+    return [(ok, f"Prysm advertised {', '.join(have) or 'no IPv4 address'} instead of "
+                 f"{', '.join(want)} ({name}): {summary}")]
+
+
 def watchdog(t=None):
     t = time.time() if t is None else t
     wd = read_json(state("watchdog.json"), {}) or {}
     log = []
     done = heal_dns(wd, log, t) + check_prysm(wd, log, t)
+    if not done:  # one Prysm restart per turn is plenty
+        done = check_prysm_address(wd, log, t)
     write_json(state("watchdog.json"), wd)
     if done:
         entry = {"id": uuid.uuid4().hex[:16], "action": "watchdog", "label": "Watchdog",
