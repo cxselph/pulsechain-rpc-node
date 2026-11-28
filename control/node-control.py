@@ -152,6 +152,11 @@ def pins(common_sh_text):
     return {k: v.split("@")[0].rsplit(":", 1)[-1] for k, v in found.items()}
 
 
+def full_pins(common_sh_text):
+    """{"geth"/"beacon": the whole pinned image, digest included} (a digest-only re-pin counts)."""
+    return {k.lower(): v for k, v in PIN_RE.findall(common_sh_text or "")}
+
+
 def classify(paths):
     """Which parts of the install a set of changed paths touches."""
     areas = {"node": False, "monitoring": False, "proxy": False, "control": False, "tailscale": False}
@@ -213,6 +218,10 @@ def repo_status(fetch):
     changed = git_out("diff", "--name-only", "HEAD", upstream).splitlines() if info["behind"] else []
     areas, manual = classify(changed)
     info["incoming_areas"] = [k for k, v in areas.items() if v]
+    info["incoming_clients"] = changed_clients(
+        git_out("show", "HEAD:docker-compose.yml"), git_out("show", f"{upstream}:docker-compose.yml"),
+        full_pins(git_out("show", "HEAD:common.sh")), full_pins(git_out("show", f"{upstream}:common.sh"))
+    ) if areas["node"] else []
     info["incoming_manual"] = manual
     reasons = []
     if info["branch"] != BRANCH:
@@ -253,6 +262,44 @@ def container_status():
     for name in CONTAINERS:
         result.setdefault(name, {"status": "not installed", "running": False})
     return result
+
+
+NODE_SERVICES = {"geth": "go-pulse", "beacon": "Prysm"}
+NODE_CONTAINERS = {"geth": "pulse-geth", "beacon": "pulse-beacon"}
+SERVICE_RE = re.compile(r"^  ([A-Za-z0-9_.-]+):\s*$")
+
+
+def compose_parts(text):
+    """docker-compose.yml split into {service: its lines} plus "" for everything
+    outside services (anchors, top-level keys). Comments and blank lines dropped."""
+    parts, cur, in_services = {"": []}, "", False
+    for line in (text or "").splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if not line.startswith(" "):                  # a top-level key
+            in_services, cur = line.rstrip() == "services:", ""
+            parts[""].append(line)
+            continue
+        m = SERVICE_RE.match(line) if in_services else None
+        if m:
+            cur = m.group(1)
+            parts.setdefault(cur, [])
+        parts[cur].append(line)
+    return parts
+
+
+def changed_clients(old_compose, new_compose, old_pins, new_pins):
+    """Node services ("geth", "beacon") an update would recreate: their compose
+    section or image pin changed, or something shared by all services did."""
+    a, b = compose_parts(old_compose), compose_parts(new_compose)
+    if a[""] != b[""]:
+        return list(NODE_SERVICES)
+    return [svc for svc in NODE_SERVICES
+            if a.get(svc) != b.get(svc) or (old_pins or {}).get(svc) != (new_pins or {}).get(svc)]
+
+
+def clients_text(services):
+    return " + ".join(NODE_SERVICES[s] for s in services) if services else "neither client"
 
 
 def env_value(path, key):
@@ -324,10 +371,20 @@ def followups(changed_paths, log):
     done = []
     ok = True
     if areas["node"]:
+        before = container_status()
         rc, out = run(["./update.sh"], timeout=1800)
         log.append("$ ./update.sh\n" + out)
         ok &= rc == 0
-        done.append("node containers updated" if rc == 0 else "node update FAILED")
+        after = container_status()
+        moved = [svc for svc, name in NODE_CONTAINERS.items()
+                 if before.get(name, {}).get("started_at") != after.get(name, {}).get("started_at")]
+        if rc != 0:
+            done.append("node update FAILED")
+        elif moved:
+            kept = [NODE_SERVICES[s] for s in NODE_SERVICES if s not in moved]
+            done.append(f"{clients_text(moved)} restarted" + (f" ({', '.join(kept)} kept running)" if kept else ""))
+        else:
+            done.append("node containers unchanged (go-pulse + Prysm kept running)")
     if areas["monitoring"] and os.path.exists(os.path.join(REPO, "monitoring/.env")):
         rc, out = run(["bash", "-c", "source monitoring/lib.sh && mon_compose pull -q && ./monitoring/restart.sh"], timeout=900)
         log.append("$ monitoring pull + restart\n" + out)
@@ -391,7 +448,9 @@ def update_details(info):
         if v != info.get("pins", {}).get(k):
             lines.append(f"{'go-pulse' if k == 'geth' else 'Prysm'}: {info.get('pins', {}).get(k)} -> {v}")
     areas = info.get("incoming_areas", [])
-    lines.append("Apply update would restart: " + (", ".join(AREA_NAMES.get(a, a) for a in areas) if areas else "nothing"))
+    names = [clients_text(info.get("incoming_clients")) if a == "node" else AREA_NAMES.get(a, a) for a in areas]
+    names = [n for n in names if n != "neither client"]
+    lines.append("Apply update would restart: " + (", ".join(names) if names else "nothing"))
     if info.get("incoming_manual"):
         lines.append("Afterwards, over SSH: " + "  ".join(info["incoming_manual"]))
     for r in info.get("blocked_reasons", []):

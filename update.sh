@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# update.sh — pull images and recreate containers
+# update.sh — pull images and recreate the containers that changed
+# Only a client whose image or settings (compose file, .env) changed is recreated;
+# the other keeps running. ./restart.sh bounces both.
 # Default: pull the pinned tags in docker-compose.yml / .env
 #   ./update.sh --latest   float on upstream :latest (can break flags)
 #                         writes GETH_IMAGE / BEACON_IMAGE into .env so it sticks
@@ -34,9 +36,9 @@ fi
 
 run_compose pull
 
-echo "Recreating containers with pulled images..."
+echo "Recreating containers whose image or settings changed (the rest keep running)..."
 echo "Client upgrades are usually compatible, but a rare release can stall sync."
-run_compose up -d --force-recreate --remove-orphans
+run_compose up -d --remove-orphans
 
 echo "Update complete."
 echo "Follow logs with: ./logs.sh"

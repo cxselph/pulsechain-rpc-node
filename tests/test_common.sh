@@ -191,10 +191,11 @@ if grep -q -- '--latest' "${ROOT}/update.sh" && grep -q 'upsert_dotenv' "${ROOT}
 else
   fail "update.sh should persist --latest into .env"
 fi
-if grep -qE 'up -d --force-recreate' "${ROOT}/update.sh"; then
-  pass "update.sh recreates containers after pull"
+# update.sh recreates only what changed, so a Prysm-only change leaves go-pulse running.
+if grep -qE 'run_compose up -d --remove-orphans$' "${ROOT}/update.sh" && ! grep -q -- '--force-recreate' "${ROOT}/update.sh"; then
+  pass "update.sh recreates only containers whose image or settings changed"
 else
-  fail "update.sh should force-recreate after pull"
+  fail "update.sh should run 'up -d --remove-orphans' without --force-recreate"
 fi
 
 # Installer hardening

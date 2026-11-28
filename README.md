@@ -188,7 +188,7 @@ Run the following from the project directory:
 | Stop | `./stop.sh` |
 | Start | `./start.sh` |
 | Recreate from compose (applies flag/.env changes and bounces containers) | `./restart.sh` |
-| Update pinned images and recreate | `./update.sh` |
+| Update pinned images; recreate only the clients that changed | `./update.sh` |
 | Float on upstream `:latest` images (persists to `.env`) | `./update.sh --latest` |
 
 Equivalent Docker Compose commands:
@@ -350,7 +350,7 @@ The host side sends any text in this format: a few header lines (optionally `gen
 
 | What changed | What runs |
 |---|---|
-| `docker-compose.yml` / `common.sh` | `./update.sh` (pinned images) |
+| `docker-compose.yml` / `common.sh` | `./update.sh` (pinned images): recreates only the client whose image or settings changed, so a Prysm-only change leaves go-pulse running. Check for updates names which client(s) it would restart, and the history entry says which ones did. |
 | `monitoring/` | the monitoring stack |
 | `proxy/` | the HTTPS front end |
 | `tailscale/` | the Tailscale DNS answer |
@@ -661,7 +661,7 @@ pulsechain-rpc-node/
 ├── stop.sh
 ├── restart.sh            # Recreate from compose (applies edits)
 ├── logs.sh
-├── update.sh             # Pull pinned images; --latest to float
+├── update.sh             # Pull pinned images, recreate what changed; --latest to float
 ├── tests/
 │   ├── test_common.sh
 │   ├── test_beacon_flags.sh
