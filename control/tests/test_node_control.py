@@ -125,6 +125,21 @@ class NodeControlTest(unittest.TestCase):
         with open(os.path.join(self.state, "status.json")) as fh:
             self.assertEqual(json.load(fh)["repo"]["behind"], 1)
 
+    def test_interrupted_action_is_cleared(self):
+        """A VM shutdown killed Apply update mid-way; its running.json kept every
+        button disabled. The next refresh or request records it as interrupted."""
+        with open(os.path.join(self.state, "running.json"), "w") as fh:
+            json.dump({"id": "d76fc09249c04aeb", "action": "apply-update", "label": "Apply update",
+                       "by": "web", "started": "2026-11-28T19:43:45+00:00"}, fh)
+        self.assertEqual(nc.main(["node-control.py", "refresh"]), 0)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "running.json")))
+        h = self.history()[-1]
+        self.assertEqual((h["id"], h["ok"]), ("d76fc09249c04aeb", False))
+        self.assertIn("interrupted", h["summary"])
+        # Nothing left over: a normal request afterwards records only itself.
+        self.request("check-updates"); nc.process()
+        self.assertEqual([e["action"] for e in self.history()], ["apply-update", "check-updates"])
+
     def test_check_updates_logs_details(self):
         self.request("check-updates"); nc.process()
         h = self.history()[-1]
@@ -457,12 +472,12 @@ class WatchdogTest(unittest.TestCase):
 
     def test_prysm_restarted_when_it_advertises_the_lan_ip(self):
         self.set_dns()
-        self.advertised = ["172.31.5.151"]
+        self.advertised = ["192.168.1.10"]
         self.assertEqual(nc.watchdog(self.T), [])            # starts counting
         self.assertEqual(nc.watchdog(self.T + 600), [])      # 10 min: not yet
         done = nc.watchdog(self.T + 900)
         self.assertEqual(len(done), 1); self.assertTrue(done[0][0])
-        self.assertIn("Prysm advertised 172.31.5.151 instead of 198.51.100.7 (node.ddns.example)",
+        self.assertIn("Prysm advertised 192.168.1.10 instead of 198.51.100.7 (node.ddns.example)",
                       self.history()[-1]["summary"])
         self.assertIn("docker compose restart beacon", self.calls_log())
         for m in range(16, 75):                              # no second restart within the hour
@@ -478,12 +493,12 @@ class WatchdogTest(unittest.TestCase):
 
     def test_prysm_address_left_alone(self):
         cases = {
-            "no BEACON_P2P_HOST_DNS set": dict(dns=None, adv=["172.31.5.151"]),
-            "advertised address matches": dict(adv=["172.31.5.151", "198.51.100.7"]),
-            "name doesn't resolve (DNS problem, not Prysm's)": dict(res=None, adv=["172.31.5.151"]),
+            "no BEACON_P2P_HOST_DNS set": dict(dns=None, adv=["192.168.1.10"]),
+            "advertised address matches": dict(adv=["192.168.1.10", "198.51.100.7"]),
+            "name doesn't resolve (DNS problem, not Prysm's)": dict(res=None, adv=["192.168.1.10"]),
             "Prysm not answering": dict(adv=None),
-            "Prysm only just started": dict(adv=["172.31.5.151"], started=self.T - 60, minutes=20),
-            "node stopped on purpose": dict(adv=["172.31.5.151"], stopped=True),
+            "Prysm only just started": dict(adv=["192.168.1.10"], started=self.T - 60, minutes=20),
+            "node stopped on purpose": dict(adv=["192.168.1.10"], stopped=True),
         }
         for why, c in cases.items():
             with self.subTest(why):
@@ -501,14 +516,34 @@ class WatchdogTest(unittest.TestCase):
                     nc.watchdog(self.T + m * 60)
                 self.assertNotIn("compose restart", self.calls_log())
 
+    def test_block_answers_are_not_a_wan_ip_change(self):
+        """2026-11-28: the DDNS name resolved to 0.0.0.0 (a DNS filter's block answer)
+        and Prysm was restarted for it. Such answers count as no answer."""
+        nc.resolve_ipv4 = self.old_resolve
+        old = nc.socket.getaddrinfo
+        try:
+            for answer in ("0.0.0.0", "192.168.1.10", "203.0.113.250", "127.0.0.1"):
+                nc.socket.getaddrinfo = lambda *a, ip=answer, **k: [(2, 1, 6, "", (ip, 0))]
+                self.assertIsNone(nc.resolve_ipv4("node.ddns.example"), answer)
+            nc.socket.getaddrinfo = lambda *a, **k: [(2, 1, 6, "", ("0.0.0.0", 0)), (2, 1, 6, "", ("1.1.1.1", 0))]
+            self.assertEqual(nc.resolve_ipv4("node.ddns.example"), ["1.1.1.1"])
+            # And end to end: a blocked name never restarts Prysm.
+            nc.socket.getaddrinfo = lambda *a, **k: [(2, 1, 6, "", ("0.0.0.0", 0))]
+            self.set_dns(); self.advertised = ["192.168.1.10", "1.1.1.1"]
+            for m in range(0, 90):
+                nc.watchdog(self.T + m * 60)
+            self.assertNotIn("compose restart", self.calls_log())
+        finally:
+            nc.socket.getaddrinfo = old
+
     def test_advertised_ipv4_reads_the_identity_endpoint(self):
         nc.advertised_ipv4 = self.old_adv
         old = nc.fetch_json
         try:
             nc.fetch_json = lambda url, body=None: {"data": {
-                "p2p_addresses": ["/ip4/172.31.5.151/tcp/13000/p2p/16Uiu2HAm"],
+                "p2p_addresses": ["/ip4/192.168.1.10/tcp/13000/p2p/16Uiu2HAm"],
                 "discovery_addresses": ["/ip4/198.51.100.7/udp/12000/p2p/16Uiu2HAm"]}}
-            self.assertEqual(nc.advertised_ipv4(), ["172.31.5.151", "198.51.100.7"])
+            self.assertEqual(nc.advertised_ipv4(), ["192.168.1.10", "198.51.100.7"])
             nc.fetch_json = lambda url, body=None: None
             self.assertIsNone(nc.advertised_ipv4())
         finally:
