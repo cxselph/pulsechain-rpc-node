@@ -12,7 +12,9 @@ repo owner, which:
             for the page to read. Also run by a timer.
   watchdog  run every minute by a timer: restarts a container that started
             without a DNS server, and Prysm when it is stuck at 0 peers or
-            advertises a different address than BEACON_P2P_HOST_DNS resolves to.
+            advertises a different address than it should (BEACON_P2P_HOST_DNS,
+            or the WAN IP with BEACON_P2P_HOST_IP_AUTO=1, which it also keeps
+            BEACON_P2P_HOST_IP in .env set to).
             What it does shows in the page's history.
 
 "apply-update" only fast-forwards to what is already merged on origin/main,
@@ -811,6 +813,97 @@ def resolve_ipv4(name):
     return sorted({i[4][0] for i in infos if is_public(i[4][0])}) or None
 
 
+# BEACON_P2P_HOST_IP_AUTO=1: no DNS name at all (a DDNS name is either on filter
+# lists, or ties the home IP to a domain in public DNS). The watchdog looks up
+# the WAN IP itself over HTTPS to an IP address (no DNS, so filters and port-53
+# redirects can't interfere) and keeps BEACON_P2P_HOST_IP in .env at it,
+# recreating Prysm when it changes.
+WAN_URLS = ("https://1.1.1.1/cdn-cgi/trace", "https://1.0.0.1/cdn-cgi/trace")
+WAN_CHECK_EVERY = 300   # look up the WAN IP at most this often
+WAN_SET_EVERY = 900     # change .env and recreate Prysm at most this often
+
+
+def wan_ipv4():
+    """This network's public IPv4 address as Cloudflare sees it, or None."""
+    for url in WAN_URLS:
+        try:
+            with urllib.request.urlopen(url, timeout=5) as resp:
+                text = resp.read(4096).decode(errors="replace")
+        except (OSError, ValueError):
+            continue
+        for line in text.splitlines():
+            if line.startswith("ip="):
+                ip = line[3:].strip()
+                try:
+                    if ipaddress.ip_address(ip).version == 4 and is_public(ip):
+                        return ip
+                except ValueError:
+                    pass
+    return None
+
+
+def set_env_value(path, key, value):
+    """Set KEY=value in a dotenv file in place (keeps its owner and mode): the first
+    uncommented KEY= line is replaced and any later ones dropped, else it's appended."""
+    with open(path, "r+") as fh:
+        lines = fh.read().splitlines()
+        out, done = [], False
+        for line in lines:
+            if re.match(rf"^\s*(?:export\s+)?{key}\s*=", line):
+                if not done:
+                    out.append(f"{key}={value}")
+                    done = True
+                continue
+            out.append(line)
+        if not done:
+            out.append(f"{key}={value}")
+        fh.seek(0)
+        fh.write("\n".join(out) + "\n")
+        fh.truncate()
+
+
+def wan_mode():
+    """(on, pinned IP): BEACON_P2P_HOST_IP_AUTO=1 without a BEACON_P2P_HOST_DNS name."""
+    envf = os.path.join(REPO, ".env")
+    on = (env_value(envf, "BEACON_P2P_HOST_IP_AUTO").lower() in ("1", "true", "yes", "on")
+          and not env_value(envf, "BEACON_P2P_HOST_DNS"))
+    return on, env_value(envf, "BEACON_P2P_HOST_IP")
+
+
+def track_wan_ip(wd, log, t):
+    """Keep BEACON_P2P_HOST_IP at the WAN IP; recreate Prysm (only) when it changes."""
+    on, pinned = wan_mode()
+    if not on or os.path.exists(state("stopped.json")):
+        return []
+    if t - wd.get("wan_checked", 0) < WAN_CHECK_EVERY:
+        return []
+    wd["wan_checked"] = t
+    wan = wan_ipv4()
+    if not wan:
+        return []          # no answer: change nothing
+    if wan == pinned:
+        wd["wan_seen"] = None
+        return []
+    # The same new address on two checks in a row, so one odd answer changes nothing.
+    if wd.get("wan_seen") != wan:
+        wd["wan_seen"] = wan
+        return []
+    if t - wd.get("wan_set", 0) < WAN_SET_EVERY:
+        return []
+    try:
+        set_env_value(os.path.join(REPO, ".env"), "BEACON_P2P_HOST_IP", wan)
+    except OSError as exc:
+        log.append(f"Could not write BEACON_P2P_HOST_IP={wan} to .env: {exc}")
+        wd["wan_set"] = t
+        return [(False, f"could not write Prysm's public IP to .env: {exc}")]
+    log.append(f"WAN IP {wan} (BEACON_P2P_HOST_IP was {pinned or 'not set'}); wrote it to .env.")
+    rc, out = compose("up", "-d", "--no-deps", "beacon")
+    log.append("$ docker compose up -d --no-deps beacon\n" + out)
+    wd["wan_set"], wd["wan_seen"], wd["addr_wrong_since"] = t, None, None
+    return [(rc == 0, f"Prysm's public IP set to {wan} (was {pinned or 'not set'}): "
+             + ("recreated Prysm" if rc == 0 else "recreating Prysm FAILED"))]
+
+
 def advertised_ipv4():
     """IPv4 addresses in Prysm's p2p/discovery addresses, or None if it didn't answer."""
     ident = fetch_json(BEACON_URL + "/eth/v1/node/identity")
@@ -825,11 +918,15 @@ def advertised_ipv4():
 def check_prysm_address(wd, log, t):
     """Restart Prysm when it advertises an address other than what BEACON_P2P_HOST_DNS resolves to."""
     name = env_value(os.path.join(REPO, ".env"), "BEACON_P2P_HOST_DNS")
-    if not name:
+    auto, pinned = wan_mode()
+    if name:
+        want = resolve_ipv4(name)
+    elif auto and is_public(pinned):
+        name, want = "BEACON_P2P_HOST_IP", [pinned]
+    else:
         wd["addr_wrong_since"] = None
         return []
     beacon = container_status().get("pulse-beacon", {})
-    want = resolve_ipv4(name)
     have = advertised_ipv4()
     # Unknown either side (DNS down, Prysm busy): no verdict, keep any running count.
     if want is None or have is None:
@@ -858,6 +955,8 @@ def watchdog(t=None):
     log = []
     done = heal_dns(wd, log, t) + check_prysm(wd, log, t)
     if not done:  # one Prysm restart per turn is plenty
+        done = track_wan_ip(wd, log, t)
+    if not done:
         done = check_prysm_address(wd, log, t)
     write_json(state("watchdog.json"), wd)
     if done:
