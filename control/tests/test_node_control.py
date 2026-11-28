@@ -101,13 +101,14 @@ class NodeControlTest(unittest.TestCase):
         r = nc.refresh(fetch=True)["repo"]
         self.assertEqual(r["behind"], 1); self.assertTrue(r["can_apply"])
         self.assertEqual(r["incoming_pins"]["geth"], "v3.4.0"); self.assertEqual(r["incoming_areas"], ["node"])
+        self.assertEqual(r["incoming_clients"], ["geth"])
         self.assertEqual(r["incoming"][0]["subject"], "Bump go-pulse to v3.4.0")
 
         self.request("apply-update"); nc.process()
         after = self.head()
         self.assertNotEqual(after, before)
         h = self.history()[-1]
-        self.assertTrue(h["ok"], h); self.assertIn("node containers updated", h["summary"])
+        self.assertTrue(h["ok"], h); self.assertIn("node containers unchanged", h["summary"])  # fake docker: nothing moved
         self.assertIn("update.sh ran", self.calls_log())
         with open(os.path.join(self.state, "status.json")) as fh:
             status = json.load(fh)
@@ -139,7 +140,7 @@ class NodeControlTest(unittest.TestCase):
         with open(os.path.join(self.state, "logs", f"{h['id']}.log")) as fh:
             log = fh.read()
         for want in ("3 new commit(s) on origin/main:", "Bump go-pulse to v3.4.0", "Page tweak",
-                     "go-pulse: v3.3.0 -> v3.4.0", "Apply update would restart: go-pulse + Prysm, this page",
+                     "go-pulse: v3.3.0 -> v3.4.0", "Apply update would restart: go-pulse, this page",
                      "Afterwards, over SSH: ./control/install.sh"):
             self.assertIn(want, log)
 
@@ -253,6 +254,61 @@ class NodeControlTest(unittest.TestCase):
         self.request("rollback"); nc.process()
         h = self.history()[-1]
         self.assertFalse(h["ok"]); self.assertIn("nothing to roll back", h["summary"])
+
+
+COMPOSE = """x-logging: &default-logging
+  driver: json-file
+services:
+  # go-pulse
+  geth:
+    image: ${GETH_IMAGE}
+    command:
+      - --cache=1024
+  # ---- Prysm
+  beacon:
+    image: ${BEACON_IMAGE}
+    command:
+      - --p2p-max-peers=150
+"""
+
+
+class ChangedClientsTest(unittest.TestCase):
+    PINS = {"geth": "go-pulse:v3.3.0@sha256:aa", "beacon": "beacon-chain:v2.3.0@sha256:bb"}
+
+    def changed(self, new, new_pins=None):
+        return nc.changed_clients(COMPOSE, new, self.PINS, new_pins or self.PINS)
+
+    def test_only_the_edited_client(self):
+        self.assertEqual(self.changed(COMPOSE.replace("--p2p-max-peers=150", "--p2p-max-peers=150\n      - --p2p-host-dns=x")), ["beacon"])
+        self.assertEqual(self.changed(COMPOSE.replace("--cache=1024", "--cache=2048")), ["geth"])
+
+    def test_comments_and_blank_lines_restart_nothing(self):
+        self.assertEqual(self.changed(COMPOSE.replace("# go-pulse", "# go-pulse, reworded\n\n")), [])
+        self.assertEqual(self.changed(COMPOSE.replace("# ---- Prysm", "  # Prysm, new note")), [])
+
+    def test_shared_settings_restart_both(self):
+        self.assertEqual(self.changed(COMPOSE.replace("driver: json-file", "driver: local")), ["geth", "beacon"])
+
+    def test_image_pin_change_even_digest_only(self):
+        pins = dict(self.PINS, beacon="beacon-chain:v2.3.0@sha256:cc")
+        self.assertEqual(self.changed(COMPOSE, pins), ["beacon"])
+
+    def test_new_service_alone_restarts_neither_client(self):
+        self.assertEqual(self.changed(COMPOSE + "  extra:\n    image: x\n"), [])
+
+    def test_report_names_what_restarted(self):
+        """followups compares the clients' start times before and after update.sh."""
+        seq = iter([{"pulse-geth": {"started_at": "A"}, "pulse-beacon": {"started_at": "B"}},
+                    {"pulse-geth": {"started_at": "A"}, "pulse-beacon": {"started_at": "C"}}])
+        old_cs, old_run = nc.container_status, nc.run
+        try:
+            nc.container_status = lambda: next(seq)
+            nc.run = lambda cmd, timeout=120, cwd=None: (0, "ok")
+            ok, done = nc.followups(["docker-compose.yml"], [])
+        finally:
+            nc.container_status, nc.run = old_cs, old_run
+        self.assertTrue(ok)
+        self.assertEqual(done, ["Prysm restarted (go-pulse kept running)"])
 
 
 class WatchdogTest(unittest.TestCase):
