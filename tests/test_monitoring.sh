@@ -309,6 +309,192 @@ else
   fail "node status helper"
 fi
 
+# --- Cable modem (UCI) monitor -------------------------------------------------
+uci_uids="$(grep -oE 'uid: pulse-uci-[a-z-]+' "${rules}" | awk '{print $2}')"
+if [[ "$(wc -w <<<"${uci_uids}")" -ge 6 ]]; then pass "$(wc -w <<<"${uci_uids}" | tr -d ' ') cable modem alert rules"; else fail "expected at least 6 pulse-uci-* rules"; fi
+for uid in ${uci_uids}; do
+  expr="$(awk -v u="uid: ${uid}" '$0 ~ u"$" {f=1} f && /expr:/ {sub(/^ *expr: \x27/, ""); sub(/\x27$/, ""); print; exit}' "${rules}")"
+  if [[ -n "${expr}" ]] && grep -qF "expr: '${expr}'" "${ROOT}/tests/promtool/uci_alerts_test.yml"; then
+    pass "${uid}: expression has a promtool test"
+  else
+    fail "${uid}: expression differs from tests/promtool/uci_alerts_test.yml (or has no test)"
+  fi
+done
+if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+  if docker run --rm --entrypoint promtool -v "${ROOT}/tests/promtool:/t:ro" "${prom_image}" test rules /t/uci_alerts_test.yml >/dev/null 2>&1; then
+    pass "promtool test rules: cable modem alerts"
+  else
+    fail "promtool cable modem alert tests failed:"
+    docker run --rm --entrypoint promtool -v "${ROOT}/tests/promtool:/t:ro" "${prom_image}" test rules /t/uci_alerts_test.yml || true
+  fi
+fi
+grep -q -- '--collector.textfile.directory=/textfile-uci' "${compose}" && grep -q '/var/lib/pulse-uci-metrics:/textfile-uci:ro' "${compose}" \
+  && pass "node_exporter reads the cable modem textfile directory (read-only)" || fail "node_exporter should mount /var/lib/pulse-uci-metrics read-only as a second textfile directory"
+svc="${MON}/uci/pulse-uci-metrics.service"
+grep -qx 'DynamicUser=yes' "${svc}" && grep -qx 'IPAddressDeny=any' "${svc}" && ! grep -q '^IPAddressAllow' "${svc}" && ! grep -q '^LoadCredential' "${svc}" \
+  && pass "UCI helper unit: unprivileged, no network until setup.sh allows the UDM" || fail "pulse-uci-metrics.service must be DynamicUser with IPAddressDeny=any and no allow/credentials of its own"
+grep -q 'IPAddressAllow=${UDM}' "${MON}/uci/setup.sh" && grep -q 'StrictHostKeyChecking=yes' "${MON}/uci/pulse-uci-metrics.py" \
+  && pass "UCI helper only reaches the UDM, with its host key pinned" || fail "setup.sh should allow only the UDM and the helper should require the pinned host key"
+
+# udm-capture.sh: settings are validated, never executed; the client's command is ignored.
+tmpd="$(mktemp -d)"
+sed "s#/data/pulse-uci/capture.conf#${tmpd}/capture.conf#" "${MON}/uci/udm-capture.sh" >"${tmpd}/capture.sh"
+mkdir "${tmpd}/bin"
+printf '#!/bin/sh\nshift\nprintf "%%s|" "$@" >"%s/args"\n' "${tmpd}" >"${tmpd}/bin/timeout"
+chmod +x "${tmpd}/bin/timeout"
+printf 'IFACE=eth8\nUCI_ADDR=fe80::d221:f9ff:fe00:1\n' >"${tmpd}/capture.conf"
+if SSH_ORIGINAL_COMMAND='rm -rf /' PATH="${tmpd}/bin:${PATH}" sh "${tmpd}/capture.sh" && \
+   [[ "$(cat "${tmpd}/args")" == "tcpdump|-i|eth8|-nn|-U|-s|0|-w|-|ip6 and host fe80::d221:f9ff:fe00:1 and tcp port 8080|" ]]; then
+  pass "udm-capture.sh runs only the bounded tcpdump"
+else
+  fail "udm-capture.sh should run exactly 'timeout 60 tcpdump … ip6 and host <UCI> and tcp port 8080' (got: $(cat "${tmpd}/args" 2>/dev/null))"
+fi
+printf 'IFACE=eth8; touch %s/pwned\nUCI_ADDR=fe80::1 or port 22\n' "${tmpd}" >"${tmpd}/capture.conf"
+rm -f "${tmpd}/args"
+if ! PATH="${tmpd}/bin:${PATH}" sh "${tmpd}/capture.sh" 2>/dev/null && [[ ! -e "${tmpd}/args" && ! -e "${tmpd}/pwned" ]]; then
+  pass "udm-capture.sh refuses settings that aren't a plain interface and address"
+else
+  fail "udm-capture.sh accepted unsafe settings"
+fi
+rm -rf "${tmpd}"
+
+# The helper against a recorded-style capture (built here: an encrypted inform in TCP segments).
+if python3 -c 'import cryptography' 2>/dev/null; then
+  if python3 - "${MON}/uci/pulse-uci-metrics.py" <<'PY'
+import json, os, struct, subprocess, sys, tempfile, zlib
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from cryptography.hazmat.primitives import padding
+
+helper = sys.argv[1]
+KEY = bytes(range(16))
+
+def inform(doc, gcm=True, key=KEY):
+    data = zlib.compress(json.dumps(doc).encode())
+    iv = bytes(16 - i for i in range(16))
+    flags = 0x01 | 0x02 | (0x08 if gcm else 0)
+    if gcm:
+        enc_len = len(data) + 16
+        header = b"TNBU" + struct.pack("!I", 0) + bytes(6) + struct.pack("!H", flags) + iv + struct.pack("!II", 1, enc_len)
+        payload = AESGCM(key).encrypt(iv, data, header)
+    else:
+        p = padding.PKCS7(128).padder(); data = p.update(data) + p.finalize()
+        e = Cipher(algorithms.AES(key), modes.CBC(iv)).encryptor(); payload = e.update(data) + e.finalize()
+        header = b"TNBU" + struct.pack("!I", 0) + bytes(6) + struct.pack("!H", flags) + iv + struct.pack("!II", 1, len(payload))
+    body = header + payload
+    return b"POST /inform HTTP/1.1\r\nHost: [fe80::1]:8080\r\nContent-Type: application/x-binary\r\nContent-Length: %d\r\n\r\n" % len(body) + body
+
+def pcap(*streams):
+    out = struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1)
+    src = bytes.fromhex("fe800000000000000000000000000002")
+    dst = bytes.fromhex("fe800000000000000000000000000001")
+    for n, raw in enumerate(streams):
+        seq, segs = 1000 + n, []
+        for i in range(0, len(raw), 64):
+            segs.append((seq + i, raw[i:i + 64]))
+        assert len(segs) > 4
+        segs.insert(2, segs[1])  # a retransmission
+        segs[3], segs[4] = segs[4], segs[3]  # out of order
+        for s, data in segs:
+            tcp = struct.pack("!HHIIBBHHH", 40000 + n, 8080, s % 2**32, 0, 5 << 4, 0x18, 65535, 0, 0) + data
+            ip6 = struct.pack("!IHBB", 6 << 28, len(tcp), 6, 64) + src + dst + tcp
+            frame = bytes(6) + bytes(6) + struct.pack("!H", 0x86DD) + ip6
+            out += struct.pack("<IIII", 1700000000 + n, 0, len(frame), len(frame)) + frame
+    return out
+
+def row(i, freq, state="Locked", pwr="9.0", snr="-40.4", unc=0):
+    return {"ch_id": i, "freq": f"{freq:7.1f}", "modulation": "QAM256", "pwr": pwr, "snr": snr, "state": state,
+            "correctable": 3, "uncorrectable": unc, "speed": "42.88"}
+
+doc = {"model": "UCI", "model_display": "UniFi Cable Internet", "version": "1.5.3.413", "uptime": 69362,
+       "ci_state_table": {"ci_state": "Operational", "ci_mode": "D3.1", "ci_reinit_reason": "US_CHANNEL_ID_OVERRIDE"},
+       "ds_table": [row(1, 507), row(2, 0, "Not Locked", "-60.0", "-4.2"), row(3, 483, unc=7)],
+       "ofdm_table": [{"ch_id": 1, "freq": "   0.0", "pwr": " 0.0", "snr": 0, "state": "Not Locked"},
+                      {"ch_id": 2, "freq": " 617.6", "pwr": " 7.0", "snr": 0, "state": "Locked"}],
+       "us_table": [{"ch_id": 1, "freq": "  35.6", "pwr": "41.27", "state": "Locked"},
+                    {"ch_id": 3, "freq": "  29.2", "pwr": "50.52", "state": "Locked"},
+                    {"ch_id": 4, "freq": "  22.8", "pwr": "40.77", "offset": 10916, "state": "Not Locked", "type": "STDMA"},
+                    {"ch_id": 7, "freq": "  10.0", "pwr": "0.00", "offset": 0, "state": "Not Locked", "type": "unknown"}],
+       "ofdma_table": [{"ch_id": 1, "freq": "   0.0", "pwr": "0.00", "state": "Not Locked"}],
+       "ev_log_docsis": "12-02 07:02:17 : [Critical] No Ranging Response received - T3 time-out;CM-MAC=<x>;\n"
+                        "12-02 07:02:17 : [Critical] Ranging Request Retries exhausted;CM-MAC=<x>;\n"
+                        "12-02 07:02:29 : [Critical] No Ranging Response received - T3 time-out;CM-MAC=<x>;\n"}
+# Older inform first, then the newest: the helper must report the newest.
+old = dict(doc, uptime=1)
+d = tempfile.mkdtemp()
+cap = os.path.join(d, "cap.pcap")
+
+def run(blob, out, key=KEY.hex(), extra=None):
+    open(cap, "wb").write(blob)
+    creds = os.path.join(out, "creds"); os.makedirs(creds, exist_ok=True)
+    open(os.path.join(creds, "authkey"), "w").write(key + "\n")
+    env = dict(os.environ, STATE_DIRECTORY=out, CREDENTIALS_DIRECTORY=creds, PULSE_UCI_TEST_PCAP=cap, UDM_HOST="192.0.2.1")
+    env.update(extra or {})
+    r = subprocess.run([sys.executable, helper], env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    m = {}
+    for line in open(os.path.join(out, "pulse_uci.prom")):
+        if line.strip() and not line.startswith("#"):
+            k, v = line.rsplit(" ", 1); m[k] = float(v)
+    return m, r
+
+out = tempfile.mkdtemp()
+m, _ = run(pcap(inform(old), inform(doc)), out)
+assert m["pulse_uci_configured"] == 1 and m["pulse_uci_last_run_ok"] == 1 and m["pulse_uci_docsis_operational"] == 1
+assert m["pulse_uci_uptime_seconds"] == 69362, "should report the newest inform"
+L = lambda **kv: "{" + ",".join(f'{k}="{v}"' for k, v in kv.items()) + "}"
+assert m["pulse_uci_channel_locked" + L(direction="up", type="scqam", channel=4, frequency_mhz="22.8")] == 0
+assert m["pulse_uci_channel_power_dbmv" + L(direction="up", type="scqam", channel=3, frequency_mhz="29.2")] == 50.52
+assert m["pulse_uci_channel_snr_db" + L(direction="down", type="scqam", channel=1, frequency_mhz="507")] == 40.4
+assert m["pulse_uci_channel_codewords_total" + L(direction="down", type="scqam", channel=3, frequency_mhz="483", kind="uncorrectable")] == 7
+assert not any('frequency_mhz="0"' in k for k in m), "0 MHz placeholders must be left out"
+# Upstream slot 7 (10.0 MHz, type unknown, no power) is a placeholder too, as on the real modem.
+assert m["pulse_uci_channels_assigned" + L(direction="up", type="scqam")] == 3
+assert not any('channel="7"' in k for k in m)
+assert m["pulse_uci_channels_locked" + L(direction="up", type="scqam")] == 2
+assert m["pulse_uci_channels_locked" + L(direction="down", type="ofdm")] == 1
+assert m['pulse_uci_docsis_events_total{kind="t3"}'] == 2 and m['pulse_uci_docsis_events_total{kind="critical"}'] == 1
+assert any(k.startswith("pulse_uci_info{") and 'reinit_reason="US_CHANNEL_ID_OVERRIDE"' in k for k in m)
+assert not any("CM-MAC" in k or "serial" in k for k in m), "no MACs or serials in the metrics"
+print("PASS: decodes a GCM inform from reassembled TCP (retransmit, out of order), newest wins")
+
+# Same log again: no double counting. One new T3 line: counted once.
+m, _ = run(pcap(inform(doc)), out)
+assert m['pulse_uci_docsis_events_total{kind="t3"}'] == 2
+doc2 = dict(doc, ev_log_docsis=doc["ev_log_docsis"] + "12-02 07:02:43 : [Critical] No Ranging Response received - T3 time-out;\n")
+m, _ = run(pcap(inform(doc2)), out)
+assert m['pulse_uci_docsis_events_total{kind="t3"}'] == 3
+print("PASS: DOCSIS events are counted once across runs")
+
+m, _ = run(pcap(inform(doc, gcm=False)), tempfile.mkdtemp())
+assert m["pulse_uci_last_run_ok"] == 1 and m["pulse_uci_docsis_operational"] == 1
+print("PASS: decodes an AES-CBC inform (older firmware)")
+
+last = m["pulse_uci_last_success_timestamp_seconds"]
+m, r = run(pcap(inform(doc)), out, key="00" * 16)
+assert m["pulse_uci_last_run_ok"] == 0 and "pulse_uci_channel_locked" not in "".join(m) and "decrypt failed" in r.stderr
+assert m['pulse_uci_docsis_events_total{kind="t3"}'] == 3, "counters survive a failed run"
+print("PASS: wrong inform key reports a failed run, keeps counters")
+
+open(cap, "wb").write(b"")
+n = tempfile.mkdtemp()
+r = subprocess.run([sys.executable, helper], env=dict(os.environ, STATE_DIRECTORY=n), capture_output=True, text=True)
+assert r.returncode == 0
+text = open(os.path.join(n, "pulse_uci.prom")).read()
+assert "pulse_uci_configured 0" in text and "pulse_uci_last_run" not in text
+print("PASS: not set up: only pulse_uci_configured 0")
+PY
+  then
+    pass "cable modem helper"
+  else
+    fail "cable modem helper"
+  fi
+elif in_ci; then
+  fail "python3-cryptography needed for the cable modem helper test"
+else
+  echo "SKIP: cable modem helper (no python3 cryptography)"
+fi
+
 if [[ "${FAILED}" -ne 0 ]]; then
   echo "One or more monitoring checks failed." >&2
   exit 1

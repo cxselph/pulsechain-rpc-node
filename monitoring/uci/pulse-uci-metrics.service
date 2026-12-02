@@ -1,0 +1,42 @@
+[Unit]
+Description=Write the cable modem's (UCI) DOCSIS status for node_exporter (pulsechain-rpc-node)
+Documentation=https://github.com/cxselph/pulsechain-rpc-node/blob/main/monitoring/uci/README.md
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/lib/pulsechain-rpc-node/pulse-uci-metrics.py
+# monitoring/uci/setup.sh adds a drop-in (pulse-uci-metrics.service.d/uci.conf)
+# with the settings file, the credentials from /etc/pulse-uci and the UDM's
+# address as the only one allowed. Without it the helper only reports
+# pulse_uci_configured 0 (install.sh runs it once to create the state directory).
+# Unprivileged, read-only, no network.
+DynamicUser=yes
+StateDirectory=pulse-uci-metrics
+StateDirectoryMode=0755
+UMask=0022
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+IPAddressDeny=any
+CapabilityBoundingSet=
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+# ~@resources is left out: the ssh client may adjust its own limits.
+SystemCallFilter=~@privileged
+TimeoutStartSec=120

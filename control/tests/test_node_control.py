@@ -189,6 +189,11 @@ class NodeControlTest(unittest.TestCase):
                                      "tailscale/install.sh"])
         self.assertEqual(manual, ["./control/install.sh", "./monitoring/install.sh", "./tailscale/install.sh"])
         self.assertFalse(any(areas.values()))
+        # The cable modem helper is installed by monitoring/install.sh; its other files only restart monitoring.
+        areas, manual = nc.classify(["monitoring/uci/pulse-uci-metrics.py", "monitoring/uci/pulse-uci-metrics.timer"])
+        self.assertEqual(manual, ["./monitoring/install.sh"]); self.assertFalse(any(areas.values()))
+        areas, manual = nc.classify(["monitoring/uci/README.md"])
+        self.assertTrue(areas["monitoring"]); self.assertEqual(manual, [])
         areas, manual = nc.classify(["tailscale/Corefile"])
         self.assertTrue(areas["tailscale"]); self.assertEqual(manual, [])
         # The validator is never restarted by an update, only flagged.

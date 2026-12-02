@@ -61,6 +61,20 @@ else
   warn "Helper output not found yet at ${MON_TEXTFILE_DIR}/pulse_node.prom"
 fi
 
+# --- 2b. Cable modem (UCI) helper: optional, off until monitoring/uci/setup.sh --
+$SUDO install -m 0755 "${MON_DIR}/uci/pulse-uci-metrics.py" "${MON_HELPER_DIR}/pulse-uci-metrics.py"
+$SUDO install -m 0644 "${MON_DIR}/uci/pulse-uci-metrics.service" /etc/systemd/system/pulse-uci-metrics.service
+$SUDO install -m 0644 "${MON_DIR}/uci/pulse-uci-metrics.timer" /etc/systemd/system/pulse-uci-metrics.timer
+$SUDO systemctl daemon-reload
+# One run creates its state directory (node_exporter mounts it) and, once set
+# up, refreshes the metrics. The timer is only switched on by setup.sh.
+$SUDO systemctl start pulse-uci-metrics.service || warn "Cable modem helper run failed: journalctl -u pulse-uci-metrics"
+if $SUDO test -f /etc/systemd/system/pulse-uci-metrics.service.d/uci.conf; then
+  ok "Cable modem (UCI) monitor: set up, timer $($SUDO systemctl is-active pulse-uci-metrics.timer)"
+else
+  ok "Cable modem (UCI) monitor installed, not set up (optional: monitoring/uci/README.md)"
+fi
+
 # --- 3. Data directories (on the chain disk; history only, no backup needed) --
 info "Preparing ${DATA_DIR}/monitoring ..."
 $SUDO install -d -m 0755 "${DATA_DIR}/monitoring"

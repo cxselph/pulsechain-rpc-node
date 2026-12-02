@@ -167,7 +167,7 @@ def classify(paths):
     for p in paths:
         if p in ("docker-compose.yml", "common.sh"):
             areas["node"] = True
-        elif p.startswith("monitoring/exporter/") or p == "monitoring/install.sh":
+        elif p.startswith(("monitoring/exporter/", "monitoring/uci/pulse-uci-metrics.")) or p == "monitoring/install.sh":
             manual.append("./monitoring/install.sh")
         elif p.startswith("monitoring/"):
             areas["monitoring"] = True

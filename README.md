@@ -213,7 +213,7 @@ Graphs, history and email alerts for the node, all running on the node host and 
 | Prometheus (`127.0.0.1:9090`) | Scrapes go-pulse, Prysm and node_exporter every 15 s; keeps 30 days (`$DATA_DIR/monitoring/prometheus`) |
 | node_exporter (`127.0.0.1:9100`) | Host CPU, memory, disk, network |
 | `pulse-node-metrics` timer | Every 30 s, a small read-only helper asks go-pulse and Prysm what `status.sh` asks (sync, blocks, peers, `el_offline`) and writes it for node_exporter. It runs as an unprivileged systemd `DynamicUser` that can only talk to localhost. |
-| Grafana (`127.0.0.1:3000/grafana/`) | Dashboards ("PulseChain node overview", "Uptime", "Validator", "Node Exporter Full") and alerts by email |
+| Grafana (`127.0.0.1:3000/grafana/`) | Dashboards ("PulseChain node overview", "Uptime", "Validator", "Cable modem (UCI)", "Node Exporter Full") and alerts by email |
 
 **Install** (after the node is running):
 
@@ -242,6 +242,8 @@ The **Uptime** dashboard shows ready-now, **days without an outage** (open-ended
 - **warning:** no correct target vote for 30 min; balance under 32M and falling
 
 **What these alerts can't see.** Grafana runs on the node host, so it can't email you when that host is off, or its network is down. Run an outside check on another machine for that (one that alerts when `https://<host>` stops answering, or its newest block gets old).
+
+**Cable modem (optional).** If the internet comes through a UniFi Cable Internet (UCI) modem behind a UniFi gateway, `monitoring/uci/` reads the modem's DOCSIS status every minute (channel lock, power, SNR, errors, T3/T4 timeouts) into a **Cable modem (UCI)** dashboard, with alerts for unlocked channels, high upstream power, timeout bursts and the modem going offline (group `cable-modem`). It is read-only and off until set up; it needs SSH on the gateway. See [monitoring/uci/README.md](monitoring/uci/README.md).
 
 **Resync after a reboot.** The status helper notes when the VM booted, when both clients answered again, and when the node was back in sync (go-pulse not syncing with its newest block under a minute old, Prysm within 2 slots). After each reboot of the VM or the host, you get **one report email** with those times, the boot-to-synced time against the 15-minute target, and the whole outage including shutdown. If it isn't back in sync 15 minutes after boot, a warning email goes out right away. The Uptime dashboard shows the last reboot's times. Times are accurate to the helper's 30-second interval. Only reboots are timed. Restarting the containers alone isn't.
 
@@ -694,6 +696,7 @@ pulsechain-rpc-node/
 | Official mainnet documentation | [gitlab.com/pulsechaincom/pulsechain-mainnet](https://gitlab.com/pulsechaincom/pulsechain-mainnet) |
 | Checkpoint sync | [checkpoint.pulsechain.com](https://checkpoint.pulsechain.com) |
 | Block explorer | [scan.pulsechain.com](https://scan.pulsechain.com) |
+| Cable modem monitor approach (MIT) | [gitlab.com/robry84/uci-inform-exporter](https://gitlab.com/robry84/uci-inform-exporter) |
 
 This project is a convenience wrapper around the **official PulseChain Docker images**. It is an independent community project and is not affiliated with PulseChain Core unless otherwise stated.
 
