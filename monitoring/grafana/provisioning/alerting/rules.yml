@@ -619,3 +619,170 @@ groups:
         annotations:
           summary: 'The validator''s slashing-protection DB refused to sign something it would have been slashed for. That means another copy of these keys is running, or this DB was restored from an older copy. The alert stays until the client restarts.'
           description: 'Stop every other machine that might hold these keys first. Then: ./validator/logs.sh. Don''t restart this one until you know why.'
+  - orgId: 1
+    name: cable-modem
+    folder: PulseChain
+    interval: 1m
+    rules:
+      - uid: pulse-uci-upstream-unlocked
+        title: 'Cable modem: an upstream channel is not locked'
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: 'count(pulse_uci_channel_locked{direction="up"} == 0)'
+              instant: true
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        for: 10m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning }
+        annotations:
+          summary: 'An upstream channel the cable modem (UCI) was given hasn''t locked for 10 minutes, so everything you send is squeezed onto the rest. Low channels (5–25 MHz) dropping first usually means noise getting into the coax.'
+          description: 'Grafana: Cable modem dashboard. Check coax fittings (hand-tight, no open splitter ports). If it lasts, Comcast: upstream noise / ingress, with the channel list from the dashboard.'
+      - uid: pulse-uci-downstream-unlocked
+        title: 'Cable modem: a downstream channel is not locked'
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: 'count(pulse_uci_channel_locked{direction="down"} == 0)'
+              instant: true
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        for: 15m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning }
+        annotations:
+          summary: 'A downstream channel the cable modem (UCI) was given hasn''t locked for 15 minutes.'
+          description: 'Grafana: Cable modem dashboard (power and SNR per channel). Unassigned placeholder rows (0 MHz) are never counted.'
+      - uid: pulse-uci-upstream-power
+        title: 'Cable modem: upstream power too high'
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: 'count(pulse_uci_channel_power_dbmv{direction="up"} > 50)'
+              instant: true
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        for: 15m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning }
+        annotations:
+          summary: 'The cable modem (UCI) has transmitted above 50 dBmV on an upstream channel for 15 minutes, about the most it can. The line is losing signal on the way back to Comcast.'
+          description: 'Grafana: Cable modem dashboard. Normal is roughly 35–48 dBmV. Check the coax and splitters, then call Comcast.'
+      - uid: pulse-uci-timeouts
+        title: 'Cable modem: T3/T4 timeouts'
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: 'count(sum(increase(pulse_uci_docsis_events_total{kind=~"t3|t4"}[30m])) >= 10)'
+              instant: true
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning }
+        annotations:
+          summary: 'The cable modem (UCI) logged 10 or more T3/T4 timeouts in 30 minutes: Comcast''s equipment isn''t answering it reliably. This is what packet loss on the internet side looks like from the modem.'
+          description: 'Grafana: Cable modem dashboard. Before restarting the modem, download its support file (UniFi → UCI → Support) so the event log isn''t lost.'
+      - uid: pulse-uci-not-operational
+        title: 'Cable modem is not online'
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: 'count(pulse_uci_docsis_operational == 0)'
+              instant: true
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: critical }
+        annotations:
+          summary: 'The cable modem (UCI) has not been in the DOCSIS Operational state for 5 minutes, so there is no internet. This email may only arrive once it is back.'
+          description: 'Grafana: Cable modem dashboard; UniFi → UCI.'
+      - uid: pulse-uci-monitor-stale
+        title: 'Cable modem monitor stopped'
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: 'count(time() - pulse_uci_last_success_timestamp_seconds > 1800 and on() pulse_uci_configured == 1)'
+              instant: true
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning }
+        annotations:
+          summary: 'The cable modem monitor hasn''t decoded the UCI''s status for 30 minutes, so the modem alerts are blind. Usually a UniFi OS update removed its SSH key on the UDM, or the UCI was re-adopted (new inform key).'
+          description: 'On the VM: journalctl -u pulse-uci-metrics -n 20, then monitoring/uci/README.md (Troubleshooting).'

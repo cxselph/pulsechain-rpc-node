@@ -1,0 +1,71 @@
+# promtool unit tests for the cable modem alert expressions (Grafana rules
+# pulse-uci-* in monitoring/grafana/provisioning/alerting/rules.yml).
+# tests/test_monitoring.sh checks each expression here matches rules.yml.
+# The Grafana rules wrap each in count(...) and fire when it is above 0.
+rule_files: []
+evaluation_interval: 1m
+
+tests:
+  # Upstream: 2 of 3 channels locked -> one unlocked; downstream all locked.
+  - interval: 1m
+    input_series:
+      - {series: 'pulse_uci_channel_locked{job="node", direction="up", type="scqam", channel="1", frequency_mhz="35.6"}', values: '1x20'}
+      - {series: 'pulse_uci_channel_locked{job="node", direction="up", type="scqam", channel="3", frequency_mhz="29.2"}', values: '1x20'}
+      - {series: 'pulse_uci_channel_locked{job="node", direction="up", type="scqam", channel="4", frequency_mhz="22.8"}', values: '0x20'}
+      - {series: 'pulse_uci_channel_locked{job="node", direction="down", type="scqam", channel="1", frequency_mhz="507"}', values: '1x20'}
+    promql_expr_test:
+      - {expr: 'count(pulse_uci_channel_locked{direction="up"} == 0)', eval_time: 15m, exp_samples: [{labels: '{}', value: 1}]}
+      - {expr: 'count(pulse_uci_channel_locked{direction="down"} == 0)', eval_time: 15m, exp_samples: []}
+
+  # Upstream power: 50.5 dBmV on one channel -> alert; 48 is fine.
+  - interval: 1m
+    input_series:
+      - {series: 'pulse_uci_channel_power_dbmv{job="node", direction="up", type="scqam", channel="3", frequency_mhz="29.2"}', values: '50.5x20'}
+      - {series: 'pulse_uci_channel_power_dbmv{job="node", direction="up", type="scqam", channel="1", frequency_mhz="35.6"}', values: '41x20'}
+      - {series: 'pulse_uci_channel_power_dbmv{job="node", direction="down", type="scqam", channel="1", frequency_mhz="507"}', values: '55x20'}
+    promql_expr_test:
+      - {expr: 'count(pulse_uci_channel_power_dbmv{direction="up"} > 50)', eval_time: 15m, exp_samples: [{labels: '{}', value: 1}]}
+  - interval: 1m
+    input_series:
+      - {series: 'pulse_uci_channel_power_dbmv{job="node", direction="up", type="scqam", channel="3", frequency_mhz="29.2"}', values: '48x20'}
+    promql_expr_test:
+      - {expr: 'count(pulse_uci_channel_power_dbmv{direction="up"} > 50)', eval_time: 15m, exp_samples: []}
+
+  # T3/T4: 12 timeouts in 30 min -> alert; 3 -> none; other events don't count.
+  - interval: 1m
+    input_series:
+      - {series: 'pulse_uci_docsis_events_total{job="node", kind="t3"}', values: '0+0x10 0+1x10 10+0x20'}
+      - {series: 'pulse_uci_docsis_events_total{job="node", kind="t4"}', values: '0+0x20 2+0x20'}
+      - {series: 'pulse_uci_docsis_events_total{job="node", kind="other"}', values: '0+5x40'}
+    promql_expr_test:
+      - {expr: 'count(sum(increase(pulse_uci_docsis_events_total{kind=~"t3|t4"}[30m])) >= 10)', eval_time: 40m, exp_samples: [{labels: '{}', value: 1}]}
+  - interval: 1m
+    input_series:
+      - {series: 'pulse_uci_docsis_events_total{job="node", kind="t3"}', values: '0+0x20 3+0x20'}
+      - {series: 'pulse_uci_docsis_events_total{job="node", kind="other"}', values: '0+5x40'}
+    promql_expr_test:
+      - {expr: 'count(sum(increase(pulse_uci_docsis_events_total{kind=~"t3|t4"}[30m])) >= 10)', eval_time: 40m, exp_samples: []}
+
+  # DOCSIS state.
+  - interval: 1m
+    input_series:
+      - {series: 'pulse_uci_docsis_operational{job="node"}', values: '1x5 0x10'}
+    promql_expr_test:
+      - {expr: 'count(pulse_uci_docsis_operational == 0)', eval_time: 3m, exp_samples: []}
+      - {expr: 'count(pulse_uci_docsis_operational == 0)', eval_time: 10m, exp_samples: [{labels: '{}', value: 1}]}
+
+  # Monitor stale: last success at t=0, evaluated at 40 min -> stale while configured.
+  - interval: 1m
+    input_series:
+      - {series: 'pulse_uci_last_success_timestamp_seconds{job="node"}', values: '0x40'}
+      - {series: 'pulse_uci_configured{job="node"}', values: '1x40'}
+    promql_expr_test:
+      - {expr: 'count(time() - pulse_uci_last_success_timestamp_seconds > 1800 and on() pulse_uci_configured == 1)', eval_time: 20m, exp_samples: []}
+      - {expr: 'count(time() - pulse_uci_last_success_timestamp_seconds > 1800 and on() pulse_uci_configured == 1)', eval_time: 40m, exp_samples: [{labels: '{}', value: 1}]}
+  # Not set up: never stale.
+  - interval: 1m
+    input_series:
+      - {series: 'pulse_uci_last_success_timestamp_seconds{job="node"}', values: '0x40'}
+      - {series: 'pulse_uci_configured{job="node"}', values: '0x40'}
+    promql_expr_test:
+      - {expr: 'count(time() - pulse_uci_last_success_timestamp_seconds > 1800 and on() pulse_uci_configured == 1)', eval_time: 40m, exp_samples: []}

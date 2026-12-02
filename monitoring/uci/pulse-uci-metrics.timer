@@ -1,0 +1,11 @@
+[Unit]
+Description=Read the cable modem's (UCI) DOCSIS status every minute
+
+[Timer]
+OnBootSec=90s
+# A minute after the previous run finished (a run usually takes a few seconds).
+OnUnitInactiveSec=60s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
