@@ -785,4 +785,4 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: 'The cable modem monitor hasn''t decoded the UCI''s status for 30 minutes, so the modem alerts are blind. Usually a UniFi OS update removed its SSH key on the UDM, or the UCI was re-adopted (new inform key).'
-          description: 'On the VM: journalctl -u pulse-uci-metrics -n 20, then monitoring/uci/README.md (Troubleshooting).'
+          description: 'On the VM: journalctl -u pulse-uci-metrics -n 20. After a UniFi OS update: sudo ./monitoring/uci/setup.sh --print-line, add that line on the UDM, then --test. More in monitoring/uci/README.md (Troubleshooting).'
