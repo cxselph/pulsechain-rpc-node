@@ -69,3 +69,22 @@ tests:
       - {series: 'pulse_uci_configured{job="node"}', values: '0x40'}
     promql_expr_test:
       - {expr: 'count(time() - pulse_uci_last_success_timestamp_seconds > 1800 and on() pulse_uci_configured == 1)', eval_time: 40m, exp_samples: []}
+
+  # Dashboard "Modem" tile (monitoring/grafana/dashboards/cable-modem.json):
+  # -1 = not set up, 1/0 = DOCSIS state, nothing = set up but no reading.
+  - interval: 1m
+    input_series:
+      - {series: 'pulse_uci_configured{job="node"}', values: '0x5'}
+    promql_expr_test:
+      - {expr: 'max(pulse_uci_docsis_operational) or on() (-1 * ((max(pulse_uci_configured) == bool 0) == 1))', eval_time: 2m, exp_samples: [{labels: '{}', value: -1}]}
+  - interval: 1m
+    input_series:
+      - {series: 'pulse_uci_configured{job="node"}', values: '1x5'}
+      - {series: 'pulse_uci_docsis_operational{job="node"}', values: '1x5'}
+    promql_expr_test:
+      - {expr: 'max(pulse_uci_docsis_operational) or on() (-1 * ((max(pulse_uci_configured) == bool 0) == 1))', eval_time: 2m, exp_samples: [{labels: '{}', value: 1}]}
+  - interval: 1m
+    input_series:
+      - {series: 'pulse_uci_configured{job="node"}', values: '1x5'}
+    promql_expr_test:
+      - {expr: 'max(pulse_uci_docsis_operational) or on() (-1 * ((max(pulse_uci_configured) == bool 0) == 1))', eval_time: 2m, exp_samples: []}
