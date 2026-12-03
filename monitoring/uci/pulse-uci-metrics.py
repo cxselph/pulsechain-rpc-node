@@ -37,13 +37,19 @@ OUT_DIR = os.environ.get("STATE_DIRECTORY", "/var/lib/pulse-uci-metrics")
 CRED_DIR = os.environ.get("CREDENTIALS_DIRECTORY", "")
 UDM_HOST = os.environ.get("UDM_HOST", "")
 UDM_USER = os.environ.get("UDM_USER", "root")
-# Tests only: read this pcap file instead of capturing over SSH.
+# Tests only: read this pcap file instead of capturing over SSH, and pretend it's this time.
 TEST_PCAP = os.environ.get("PULSE_UCI_TEST_PCAP", "")
+TEST_NOW = os.environ.get("PULSE_UCI_TEST_NOW", "")
 OUT_FILE = "pulse_uci.prom"
 STATE_FILE = "state.json"
 # The UDM side stops tcpdump after 60 s; give up a little later.
 CAPTURE_DEADLINE = 75
 SEEN_EVENTS_KEEP = 500
+# Some informs leave out a few channel rows (seen on a UCI: 22-28 of its 29 downstream
+# SC-QAM rows, varying from minute to minute). A channel missing from one read keeps its
+# last values for this long, so the counts and graphs don't jump; a channel that is really
+# gone drops out after it. Matches the downstream alert's 15 min.
+HOLD_SECONDS = 15 * 60
 
 
 # --- packet capture -> TCP payload streams ------------------------------------------
@@ -314,35 +320,63 @@ def assigned(row):
     return True
 
 
-def channel_metrics(doc):
-    """Metric lines for every assigned channel. Placeholder rows are left out (see assigned())."""
-    m = {"locked": [], "power": [], "snr": [], "codewords": [], "assigned": {}, "locked_n": {}}
+def merge_channels(state, doc, now):
+    """The channels to report: every assigned row in this inform, plus rows seen within
+    HOLD_SECONDS that this inform left out (or sent as a placeholder), with their last values.
+    Updates state["channels"]. Returns (rows, raw), where rows is a list of
+    (table, direction, kind, row, held) and raw counts this inform's rows per
+    (direction, kind): {"reported": n, "placeholder": n}."""
+    known = state.setdefault("channels", {})
+    raw, seen_now = {}, set()
     for table, direction, kind in TABLES:
+        r = raw.setdefault((direction, kind), {"reported": 0, "placeholder": 0})
         for row in doc.get(table) or []:
+            r["reported"] += 1
             if not assigned(row):
+                r["placeholder"] += 1
                 continue
-            freq = num(row.get("freq"))
-            lab = dict(direction=direction, type=kind, channel=row.get("ch_id", ""), frequency_mhz=f"{freq:g}")
-            locked = 1 if str(row.get("state", "")).strip() == "Locked" else 0
-            key = (direction, kind)
-            m["assigned"][key] = m["assigned"].get(key, 0) + 1
-            m["locked_n"][key] = m["locked_n"].get(key, 0) + locked
-            m["locked"].append(f"pulse_uci_channel_locked{labels(**lab)} {locked}")
-            pwr = num(row.get("pwr"))
-            if pwr is not None:
-                m["power"].append(f"pulse_uci_channel_power_dbmv{labels(**lab)} {fmt(pwr)}")
-            snr = num(row.get("snr"))
-            if direction == "down" and snr:
-                # The UCI reports SC-QAM SNR as a negative number; the physical value is its size.
-                m["snr"].append(f"pulse_uci_channel_snr_db{labels(**lab)} {fmt(abs(snr))}")
-            for field, name in (("correctable", "corrected"), ("uncorrectable", "uncorrectable")):
-                v = num(row.get(field))
-                if v is not None:
-                    m["codewords"].append(f"pulse_uci_channel_codewords_total{labels(**lab, kind=name)} {fmt(v)}")
+            key = f"{table}|{row.get('ch_id', '')}"
+            known[key] = {"seen": now, "row": row}
+            seen_now.add(key)
+    rows = []
+    for table, direction, kind in TABLES:
+        for key in sorted((k for k in known if k.split("|", 1)[0] == table),
+                          key=lambda k: (len(k), k)):
+            entry = known[key]
+            if key not in seen_now and now - entry["seen"] > HOLD_SECONDS:
+                del known[key]
+                continue
+            rows.append((table, direction, kind, entry["row"], key not in seen_now))
+    return rows, raw
+
+
+def channel_metrics(rows):
+    """Metric lines for the channels merge_channels() chose."""
+    m = {"locked": [], "power": [], "snr": [], "codewords": [], "assigned": {}, "locked_n": {}, "held": {}}
+    for _table, direction, kind, row, held in rows:
+        freq = num(row.get("freq"))
+        lab = dict(direction=direction, type=kind, channel=row.get("ch_id", ""), frequency_mhz=f"{freq:g}")
+        locked = 1 if str(row.get("state", "")).strip() == "Locked" else 0
+        key = (direction, kind)
+        m["assigned"][key] = m["assigned"].get(key, 0) + 1
+        m["locked_n"][key] = m["locked_n"].get(key, 0) + locked
+        m["held"][key] = m["held"].get(key, 0) + (1 if held else 0)
+        m["locked"].append(f"pulse_uci_channel_locked{labels(**lab)} {locked}")
+        pwr = num(row.get("pwr"))
+        if pwr is not None:
+            m["power"].append(f"pulse_uci_channel_power_dbmv{labels(**lab)} {fmt(pwr)}")
+        snr = num(row.get("snr"))
+        if direction == "down" and snr:
+            # The UCI reports SC-QAM SNR as a negative number; the physical value is its size.
+            m["snr"].append(f"pulse_uci_channel_snr_db{labels(**lab)} {fmt(abs(snr))}")
+        for field, name in (("correctable", "corrected"), ("uncorrectable", "uncorrectable")):
+            v = num(row.get(field))
+            if v is not None:
+                m["codewords"].append(f"pulse_uci_channel_codewords_total{labels(**lab, kind=name)} {fmt(v)}")
     return m
 
 
-def render(state, doc, now):
+def render(state, doc, now, merged=None):
     out = []
 
     def metric(name, help_text, mtype, lines):
@@ -374,8 +408,9 @@ def render(state, doc, now):
         metric("pulse_uci_uptime_seconds", "Modem uptime.", "gauge", [f"pulse_uci_uptime_seconds {fmt(up)}"])
     metric("pulse_uci_info", "Modem model, firmware and DOCSIS mode.", "gauge",
            [f"pulse_uci_info{labels(model=doc.get('model_display') or doc.get('model', ''), firmware=doc.get('version', ''), docsis_mode=ci.get('ci_mode', ''), reinit_reason=ci.get('ci_reinit_reason', ''))} 1"])
-    ch = channel_metrics(doc)
-    metric("pulse_uci_channel_locked", "1 if the channel is locked. Unassigned placeholder rows are left out.",
+    rows, raw = merged if merged is not None else merge_channels(state, doc, now)
+    ch = channel_metrics(rows)
+    metric("pulse_uci_channel_locked", "1 if the channel is locked. Placeholder rows are left out; a channel missing from a read keeps its last value up to 15 min.",
            "gauge", ch["locked"])
     metric("pulse_uci_channel_power_dbmv", "Downstream receive / upstream transmit power per channel.", "gauge",
            ch["power"])
@@ -387,6 +422,13 @@ def render(state, doc, now):
            [f"pulse_uci_channels_assigned{labels(direction=d, type=t)} {ch['assigned'][(d, t)]}" for d, t in keys])
     metric("pulse_uci_channels_locked", "Locked channels per direction and type.", "gauge",
            [f"pulse_uci_channels_locked{labels(direction=d, type=t)} {ch['locked_n'][(d, t)]}" for d, t in keys])
+    metric("pulse_uci_channels_held",
+           f"Channels missing from this read, shown with their last values (kept up to {HOLD_SECONDS // 60} min).",
+           "gauge", [f"pulse_uci_channels_held{labels(direction=d, type=t)} {ch['held'][(d, t)]}" for d, t in keys])
+    metric("pulse_uci_inform_rows",
+           "Rows in this read's channel tables: all reported, and those left out as unassigned placeholders.",
+           "gauge", [f"pulse_uci_inform_rows{labels(direction=d, type=t, kind=k)} {raw[(d, t)][k]}"
+                     for d, t in sorted(raw) for k in ("reported", "placeholder")])
     return "\n".join(out) + "\n"
 
 
@@ -431,7 +473,7 @@ def read_authkey():
 
 
 def main():
-    now = time.time()
+    now = float(TEST_NOW) if TEST_NOW else time.time()
     os.makedirs(OUT_DIR, exist_ok=True)
     state = load_state(now)
     configured = bool(TEST_PCAP) or bool(CRED_DIR and UDM_HOST and os.path.exists(os.path.join(CRED_DIR, "authkey")))
@@ -446,14 +488,18 @@ def main():
                 raise RuntimeError("no inform from the UCI in the capture")
         except Exception as e:  # report and carry on; the stale alert catches a lasting failure
             print(f"pulse-uci-metrics: {e}", file=sys.stderr)
+    merged = None
     if doc is not None:
         state["last_success"] = now
         count_events(state, doc)
         ci = doc.get("ci_state_table") or {}
-        rows = [r for t, _, _ in TABLES for r in doc.get(t) or [] if assigned(r)]
-        locked = sum(1 for r in rows if str(r.get("state", "")).strip() == "Locked")
-        print(f"pulse-uci-metrics: {ci.get('ci_state', '?')}, {locked}/{len(rows)} channels locked")
-    write_atomic(os.path.join(OUT_DIR, OUT_FILE), render(state, doc, now))
+        merged = merge_channels(state, doc, now)
+        rows = merged[0]
+        locked = sum(1 for r in rows if str(r[3].get("state", "")).strip() == "Locked")
+        held = sum(1 for r in rows if r[4])
+        note = f" ({held} held from earlier reads)" if held else ""
+        print(f"pulse-uci-metrics: {ci.get('ci_state', '?')}, {locked}/{len(rows)} channels locked{note}")
+    write_atomic(os.path.join(OUT_DIR, OUT_FILE), render(state, doc, now, merged))
     write_atomic(os.path.join(OUT_DIR, STATE_FILE), json.dumps(state))
     # A failed capture isn't a failed unit: the metrics and the stale alert report it.
     return 0
