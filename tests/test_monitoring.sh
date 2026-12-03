@@ -320,6 +320,13 @@ for uid in ${uci_uids}; do
     fail "${uid}: expression differs from tests/promtool/uci_alerts_test.yml (or has no test)"
   fi
 done
+modem_expr="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print([p for p in d["panels"] if p.get("title")=="Modem"][0]["targets"][0]["expr"])' "${MON}/grafana/dashboards/cable-modem.json" 2>/dev/null)"
+if [[ -n "${modem_expr}" ]] && grep -qF "expr: '${modem_expr}'" "${ROOT}/tests/promtool/uci_alerts_test.yml" \
+   && grep -q '"text": "Not set up"' "${MON}/grafana/dashboards/cable-modem.json"; then
+  pass "cable modem dashboard: Modem tile shows Not set up / Online / Not online (promtool test)"
+else
+  fail "cable modem dashboard: the Modem tile expression should match tests/promtool/uci_alerts_test.yml and map -1 to Not set up"
+fi
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   if docker run --rm --entrypoint promtool -v "${ROOT}/tests/promtool:/t:ro" "${prom_image}" test rules /t/uci_alerts_test.yml >/dev/null 2>&1; then
     pass "promtool test rules: cable modem alerts"

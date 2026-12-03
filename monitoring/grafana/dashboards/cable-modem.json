@@ -26,7 +26,7 @@
     {
       "id": 1,
       "type": "row",
-      "title": "Cable modem (UCI): nothing here until monitoring/uci/setup.sh has run",
+      "title": "Cable modem (UCI)",
       "collapsed": false,
       "gridPos": {
         "x": 0,
@@ -40,7 +40,7 @@
       "id": 2,
       "type": "stat",
       "title": "Modem",
-      "description": "DOCSIS state of the UniFi Cable Internet modem. Online = Operational.",
+      "description": "DOCSIS state of the UniFi Cable Internet modem. Online = Operational. Not set up = run monitoring/uci/setup.sh (see monitoring/uci/README.md). No data = set up, but no reading decoded lately (the \"Cable modem monitor stopped\" alert says why).",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -57,7 +57,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max(pulse_uci_docsis_operational)",
+          "expr": "max(pulse_uci_docsis_operational) or on() (-1 * ((max(pulse_uci_configured) == bool 0) == 1))",
           "refId": "A",
           "legendFormat": "",
           "instant": true,
@@ -101,6 +101,10 @@
                 "0": {
                   "text": "Not online",
                   "color": "red"
+                },
+                "-1": {
+                  "text": "Not set up",
+                  "color": "text"
                 }
               }
             }
