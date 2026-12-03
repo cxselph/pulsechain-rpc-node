@@ -88,3 +88,43 @@ tests:
       - {series: 'pulse_uci_configured{job="node"}', values: '1x5'}
     promql_expr_test:
       - {expr: 'max(pulse_uci_docsis_operational) or on() (-1 * ((max(pulse_uci_configured) == bool 0) == 1))', eval_time: 2m, exp_samples: []}
+  # SNR tile: 31-35 dB, no uncorrectables: green (query A only)
+  - interval: 1m
+    input_series:
+      - {series: 'pulse_uci_channel_snr_db{job="node",direction="down",type="scqam",channel="30",frequency_mhz="621"}', values: '33.6x70'}
+      - {series: 'pulse_uci_channel_codewords_total{job="node",direction="down",type="scqam",channel="30",frequency_mhz="621",kind="uncorrectable"}', values: '5x70'}
+      - {series: 'pulse_uci_channel_snr_db{job="node",direction="down",type="scqam",channel="14",frequency_mhz="525"}', values: '40x70'}
+      - {series: 'pulse_uci_channel_codewords_total{job="node",direction="down",type="scqam",channel="14",frequency_mhz="525",kind="uncorrectable"}', values: '0x70'}
+    promql_expr_test:
+      - {expr: 'min(pulse_uci_channel_snr_db{direction="down", type="scqam"}) unless on() ((count((pulse_uci_channel_snr_db{direction="down", type="scqam"} < 35) and on(frequency_mhz) (increase(pulse_uci_channel_codewords_total{direction="down", type="scqam", kind="uncorrectable"}[1h]) > 0)) > 0) and on() (min(pulse_uci_channel_snr_db{direction="down", type="scqam"}) >= 31))', eval_time: 65m, exp_samples: [{labels: '{}', value: 33.6}]}
+      - {expr: 'min(pulse_uci_channel_snr_db{direction="down", type="scqam"}) and on() ((count((pulse_uci_channel_snr_db{direction="down", type="scqam"} < 35) and on(frequency_mhz) (increase(pulse_uci_channel_codewords_total{direction="down", type="scqam", kind="uncorrectable"}[1h]) > 0)) > 0) and on() (min(pulse_uci_channel_snr_db{direction="down", type="scqam"}) >= 31))', eval_time: 65m, exp_samples: []}
+  # SNR tile: 31-35 dB with uncorrectables in the last hour: yellow (query B only)
+  - interval: 1m
+    input_series:
+      - {series: 'pulse_uci_channel_snr_db{job="node",direction="down",type="scqam",channel="30",frequency_mhz="621"}', values: '33.6x70'}
+      - {series: 'pulse_uci_channel_codewords_total{job="node",direction="down",type="scqam",channel="30",frequency_mhz="621",kind="uncorrectable"}', values: '5+1x70'}
+      - {series: 'pulse_uci_channel_snr_db{job="node",direction="down",type="scqam",channel="14",frequency_mhz="525"}', values: '40x70'}
+      - {series: 'pulse_uci_channel_codewords_total{job="node",direction="down",type="scqam",channel="14",frequency_mhz="525",kind="uncorrectable"}', values: '0x70'}
+    promql_expr_test:
+      - {expr: 'min(pulse_uci_channel_snr_db{direction="down", type="scqam"}) unless on() ((count((pulse_uci_channel_snr_db{direction="down", type="scqam"} < 35) and on(frequency_mhz) (increase(pulse_uci_channel_codewords_total{direction="down", type="scqam", kind="uncorrectable"}[1h]) > 0)) > 0) and on() (min(pulse_uci_channel_snr_db{direction="down", type="scqam"}) >= 31))', eval_time: 65m, exp_samples: []}
+      - {expr: 'min(pulse_uci_channel_snr_db{direction="down", type="scqam"}) and on() ((count((pulse_uci_channel_snr_db{direction="down", type="scqam"} < 35) and on(frequency_mhz) (increase(pulse_uci_channel_codewords_total{direction="down", type="scqam", kind="uncorrectable"}[1h]) > 0)) > 0) and on() (min(pulse_uci_channel_snr_db{direction="down", type="scqam"}) >= 31))', eval_time: 65m, exp_samples: [{labels: '{}', value: 33.6}]}
+  # SNR tile: under 31 dB with errors: red (query A only)
+  - interval: 1m
+    input_series:
+      - {series: 'pulse_uci_channel_snr_db{job="node",direction="down",type="scqam",channel="30",frequency_mhz="621"}', values: '30x70'}
+      - {series: 'pulse_uci_channel_codewords_total{job="node",direction="down",type="scqam",channel="30",frequency_mhz="621",kind="uncorrectable"}', values: '5+1x70'}
+      - {series: 'pulse_uci_channel_snr_db{job="node",direction="down",type="scqam",channel="14",frequency_mhz="525"}', values: '40x70'}
+      - {series: 'pulse_uci_channel_codewords_total{job="node",direction="down",type="scqam",channel="14",frequency_mhz="525",kind="uncorrectable"}', values: '0x70'}
+    promql_expr_test:
+      - {expr: 'min(pulse_uci_channel_snr_db{direction="down", type="scqam"}) unless on() ((count((pulse_uci_channel_snr_db{direction="down", type="scqam"} < 35) and on(frequency_mhz) (increase(pulse_uci_channel_codewords_total{direction="down", type="scqam", kind="uncorrectable"}[1h]) > 0)) > 0) and on() (min(pulse_uci_channel_snr_db{direction="down", type="scqam"}) >= 31))', eval_time: 65m, exp_samples: [{labels: '{}', value: 30}]}
+      - {expr: 'min(pulse_uci_channel_snr_db{direction="down", type="scqam"}) and on() ((count((pulse_uci_channel_snr_db{direction="down", type="scqam"} < 35) and on(frequency_mhz) (increase(pulse_uci_channel_codewords_total{direction="down", type="scqam", kind="uncorrectable"}[1h]) > 0)) > 0) and on() (min(pulse_uci_channel_snr_db{direction="down", type="scqam"}) >= 31))', eval_time: 65m, exp_samples: []}
+  # SNR tile: errors only on a 40 dB channel: still green
+  - interval: 1m
+    input_series:
+      - {series: 'pulse_uci_channel_snr_db{job="node",direction="down",type="scqam",channel="30",frequency_mhz="621"}', values: '33.6x70'}
+      - {series: 'pulse_uci_channel_codewords_total{job="node",direction="down",type="scqam",channel="30",frequency_mhz="621",kind="uncorrectable"}', values: '5x70'}
+      - {series: 'pulse_uci_channel_snr_db{job="node",direction="down",type="scqam",channel="14",frequency_mhz="525"}', values: '40x70'}
+      - {series: 'pulse_uci_channel_codewords_total{job="node",direction="down",type="scqam",channel="14",frequency_mhz="525",kind="uncorrectable"}', values: '0+1x70'}
+    promql_expr_test:
+      - {expr: 'min(pulse_uci_channel_snr_db{direction="down", type="scqam"}) unless on() ((count((pulse_uci_channel_snr_db{direction="down", type="scqam"} < 35) and on(frequency_mhz) (increase(pulse_uci_channel_codewords_total{direction="down", type="scqam", kind="uncorrectable"}[1h]) > 0)) > 0) and on() (min(pulse_uci_channel_snr_db{direction="down", type="scqam"}) >= 31))', eval_time: 65m, exp_samples: [{labels: '{}', value: 33.6}]}
+      - {expr: 'min(pulse_uci_channel_snr_db{direction="down", type="scqam"}) and on() ((count((pulse_uci_channel_snr_db{direction="down", type="scqam"} < 35) and on(frequency_mhz) (increase(pulse_uci_channel_codewords_total{direction="down", type="scqam", kind="uncorrectable"}[1h]) > 0)) > 0) and on() (min(pulse_uci_channel_snr_db{direction="down", type="scqam"}) >= 31))', eval_time: 65m, exp_samples: []}

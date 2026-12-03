@@ -327,6 +327,18 @@ if [[ -n "${modem_expr}" ]] && grep -qF "expr: '${modem_expr}'" "${ROOT}/tests/p
 else
   fail "cable modem dashboard: the Modem tile expression should match tests/promtool/uci_alerts_test.yml and map -1 to Not set up"
 fi
+# Lowest downstream SNR: query A (green/red) and B (yellow: 31-35 dB with uncorrectable errors) are tested in promtool.
+snr_ok=1
+snr_exprs="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); p=[p for p in d["panels"] if p.get("title")=="Lowest downstream SNR"][0]; assert len(p["targets"])==2 and p["fieldConfig"]["overrides"][0]["matcher"]["options"]=="B"; [print(t["expr"]) for t in p["targets"]]' "${MON}/grafana/dashboards/cable-modem.json" 2>/dev/null)" || snr_ok=0
+[[ -n "${snr_exprs}" ]] || snr_ok=0
+while IFS= read -r e; do
+  grep -qF "expr: '${e}'" "${ROOT}/tests/promtool/uci_alerts_test.yml" || snr_ok=0
+done <<< "${snr_exprs}"
+if [[ ${snr_ok} -eq 1 ]]; then
+  pass "cable modem dashboard: SNR tile is yellow only with uncorrectable errors (promtool test)"
+else
+  fail "cable modem dashboard: Lowest downstream SNR queries A/B should match tests/promtool/uci_alerts_test.yml, with B coloured yellow"
+fi
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   if docker run --rm --entrypoint promtool -v "${ROOT}/tests/promtool:/t:ro" "${prom_image}" test rules /t/uci_alerts_test.yml >/dev/null 2>&1; then
     pass "promtool test rules: cable modem alerts"

@@ -308,7 +308,7 @@
       "id": 6,
       "type": "stat",
       "title": "Lowest downstream SNR",
-      "description": "Weakest SC-QAM downstream SNR/MER. 36 dB or more is good; under 33 dB causes errors.",
+      "description": "Weakest SC-QAM downstream SNR/MER. Green: 31 dB or more. Red: under 31 dB. Yellow: under 35 dB and a channel under 35 dB had uncorrectable errors in the last hour. Channels at 31-35 dB without errors (e.g. T-Mobile 600 MHz interference around 617-652 MHz) stay green.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -325,8 +325,19 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "min(pulse_uci_channel_snr_db{direction=\"down\", type=\"scqam\"})",
+          "expr": "min(pulse_uci_channel_snr_db{direction=\"down\", type=\"scqam\"}) unless on() ((count((pulse_uci_channel_snr_db{direction=\"down\", type=\"scqam\"} < 35) and on(frequency_mhz) (increase(pulse_uci_channel_codewords_total{direction=\"down\", type=\"scqam\", kind=\"uncorrectable\"}[1h]) > 0)) > 0) and on() (min(pulse_uci_channel_snr_db{direction=\"down\", type=\"scqam\"}) >= 31))",
           "refId": "A",
+          "legendFormat": "",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "min(pulse_uci_channel_snr_db{direction=\"down\", type=\"scqam\"}) and on() ((count((pulse_uci_channel_snr_db{direction=\"down\", type=\"scqam\"} < 35) and on(frequency_mhz) (increase(pulse_uci_channel_codewords_total{direction=\"down\", type=\"scqam\", kind=\"uncorrectable\"}[1h]) > 0)) > 0) and on() (min(pulse_uci_channel_snr_db{direction=\"down\", type=\"scqam\"}) >= 31))",
+          "refId": "B",
           "legendFormat": "",
           "instant": true,
           "range": false
@@ -356,19 +367,34 @@
                 "value": null
               },
               {
-                "color": "yellow",
-                "value": 33
-              },
-              {
                 "color": "green",
-                "value": 36
+                "value": 31
               }
             ]
           },
           "noValue": "No data",
-          "decimals": 1
+          "decimals": 1,
+          "color": {
+            "mode": "thresholds"
+          }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          }
+        ]
       }
     },
     {
