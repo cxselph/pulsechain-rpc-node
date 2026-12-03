@@ -4,6 +4,7 @@
 #
 #   sudo ./monitoring/uci/setup.sh --udm <UDM IP> [--user root]
 #   sudo ./monitoring/uci/setup.sh --test        (one run now, prints the result)
+#   sudo ./monitoring/uci/setup.sh --print-line  (the UDM authorized_keys line again, e.g. after a UniFi OS update)
 #   sudo ./monitoring/uci/setup.sh --remove
 #
 # Run ./monitoring/install.sh first (it installs the helper and its timer).
@@ -22,7 +23,7 @@ GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RED='\033[0;31m'; BOLD='\033[1m'; NC='\
 ok()   { echo -e "${GREEN}✓${NC} $*"; }
 warn() { echo -e "${YELLOW}⚠${NC}  $*"; }
 die()  { echo -e "${RED}✗${NC} $*" >&2; exit 1; }
-usage() { sed -n '5,7p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '5,8p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 [[ "${EUID}" -eq 0 ]] || die "Run with sudo."
 
@@ -38,7 +39,29 @@ show_result() {
   fi
 }
 
+# The line for the UDM's /root/.ssh/authorized_keys. Not a secret (a public key,
+# usable only from this VM and only to run the capture script), so it can always
+# be printed again from the stored key.
+udm_line() {
+  local udm="$1" vm_ip
+  vm_ip="$(ip -4 route get "${udm}" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' || true)"
+  [[ -n "${vm_ip}" ]] || vm_ip="<this VM IP>"
+  echo "command=\"/data/pulse-uci/capture.sh\",from=\"${vm_ip}\",restrict $(cat "${CONF_DIR}/capture_key.pub")"
+}
+
 case "${1:-}" in
+  --print-line)
+    [[ -f "${CONF_DIR}/uci.conf" && -f "${CONF_DIR}/capture_key.pub" ]] || die "Not set up yet: sudo $0 --udm <UDM IP>"
+    udm="$(sed -n 's/^UDM_HOST=//p' "${CONF_DIR}/uci.conf")"
+    echo -e "${BOLD}On the UDM (ssh root@${udm}), add this line if it's missing:${NC}"
+    echo "  mkdir -p /root/.ssh && chmod 700 /root/.ssh"
+    echo "  grep -q pulse-uci /root/.ssh/authorized_keys 2>/dev/null || echo '<the line below>' >> /root/.ssh/authorized_keys"
+    echo "  chmod 600 /root/.ssh/authorized_keys"
+    echo ""
+    udm_line "${udm}"
+    echo ""
+    echo "Also check /data/pulse-uci/capture.sh is still there (ls -l /data/pulse-uci/). Then: sudo $0 --test"
+    exit 0 ;;
   --remove)
     systemctl disable --now "${UNIT}.timer" 2>/dev/null || true
     rm -rf "${DROPIN_DIR}" "${CONF_DIR}"
@@ -138,17 +161,15 @@ systemctl daemon-reload
 ok "Helper allowed to reach ${UDM} only"
 
 # --- 5. What to add on the UDM -----------------------------------------------
-vm_ip="$(ip -4 route get "${UDM}" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')"
-[[ -n "${vm_ip}" ]] || vm_ip="<this VM IP>"
-pub="$(cat "${CONF_DIR}/capture_key.pub")"
 echo ""
 echo -e "${BOLD}On the UDM (SSH in as root), if not done already:${NC}"
 echo "  1. Copy ${HERE}/udm-capture.sh to /data/pulse-uci/capture.sh (chmod 755)"
 echo "     and write /data/pulse-uci/capture.conf with IFACE= and UCI_ADDR= (README step 4)."
 echo "  2. Add this line to /root/.ssh/authorized_keys:"
 echo ""
-echo "command=\"/data/pulse-uci/capture.sh\",from=\"${vm_ip}\",restrict ${pub}"
+udm_line "${UDM}"
 echo ""
+echo "(Not a secret, and sudo $0 --print-line shows it again; no need to save it.)"
 read -r -p "Press Enter when that's done on the UDM (or Ctrl-C to finish later)... " _
 
 systemctl enable --now "${UNIT}.timer" >/dev/null

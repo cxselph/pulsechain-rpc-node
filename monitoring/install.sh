@@ -115,9 +115,19 @@ fi
 echo ""
 echo -e "${GREEN}${BOLD}Monitoring is running.${NC}"
 echo ""
-echo "  Open Grafana from your computer through an SSH tunnel:"
-echo "    ssh -L 3000:127.0.0.1:3000 $(id -un)@$(hostname -f 2>/dev/null || hostname)"
-echo "    then http://localhost:3000/grafana/   (user: admin)"
+# With the HTTPS front end (./proxy/install.sh), Grafana is served by Caddy at
+# https://<PUBLIC_HOSTNAME>/grafana/ and the control page links to it. Only
+# without it is an SSH tunnel the way in.
+pub_host=""
+[[ -f "${MON_DIR}/../proxy/.env" ]] && pub_host="$(sed -n 's/^PUBLIC_HOSTNAME=//p' "${MON_DIR}/../proxy/.env" | tail -n 1)"
+if [[ -n "${pub_host}" ]]; then
+  echo "  Open Grafana: https://${pub_host}/grafana/   (user: admin; also linked from the control page)"
+else
+  echo "  Open Grafana from your computer through an SSH tunnel:"
+  echo "    ssh -L 3000:127.0.0.1:3000 $(id -un)@$(hostname -f 2>/dev/null || hostname)"
+  echo "    then http://localhost:3000/grafana/   (user: admin)"
+  echo "  Or set up the HTTPS front end (./proxy/install.sh) to open it at https://<hostname>/grafana/."
+fi
 echo ""
 echo "  Send a test alert email: Grafana → Alerting → Contact points → email → Test"
 echo "  Check everything:        ./monitoring/status.sh"

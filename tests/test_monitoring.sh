@@ -335,6 +335,11 @@ grep -qx 'DynamicUser=yes' "${svc}" && grep -qx 'IPAddressDeny=any' "${svc}" && 
   && pass "UCI helper unit: unprivileged, no network until setup.sh allows the UDM" || fail "pulse-uci-metrics.service must be DynamicUser with IPAddressDeny=any and no allow/credentials of its own"
 grep -q 'IPAddressAllow=${UDM}' "${MON}/uci/setup.sh" && grep -q 'StrictHostKeyChecking=yes' "${MON}/uci/pulse-uci-metrics.py" \
   && pass "UCI helper only reaches the UDM, with its host key pinned" || fail "setup.sh should allow only the UDM and the helper should require the pinned host key"
+grep -q -- '--print-line)' "${MON}/uci/setup.sh" && grep -q 'setup.sh --print-line' "${MON}/uci/README.md" \
+  && grep -q 'setup.sh --print-line' "${rules}" \
+  && pass "UCI: the UDM line can be printed again after a UniFi OS update (setup.sh, README, alert)" || fail "setup.sh --print-line should exist and be named in the README and the monitor-stopped alert"
+grep -q 'dynamic_part->>' "${MON}/uci/README.md" \
+  && pass "UCI README covers UniFi Network 11 (PostgreSQL) for the inform key" || fail "UCI README step 3 should cover UniFi Network 11's PostgreSQL database"
 
 # udm-capture.sh: settings are validated, never executed; the client's command is ignored.
 tmpd="$(mktemp -d)"

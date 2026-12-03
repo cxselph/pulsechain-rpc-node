@@ -29,7 +29,9 @@ Based on the approach of Ryan Robb's [uci-inform-exporter](https://gitlab.com/ro
 
 You need: SSH access to the UDM as root, and the node's monitoring stack installed (`./monitoring/install.sh`, which also installs this helper, switched off).
 
-**1. Turn on SSH on the UniFi console.** UniFi OS → Settings → Control Plane → Console → **SSH**, with a long random password. SSH is only reachable from your LAN; never port-forward it.
+**1. Turn on SSH on the UniFi console.** UniFi OS → Settings → Control Plane → Console → **SSH** (under Advanced), with a long random password. SSH is only reachable from your LAN; never port-forward it.
+
+Then check the VM can reach it: `nc -vz -w5 <UDM> 22` on the VM. **If it times out while ping works**, the zone-based firewall is blocking it: a VM in a zone other than Internal (a DMZ, for example) can't open connections to the Gateway zone by default. Add one policy in UniFi Network (Settings → Policy Engine / Firewall → Create Policy): **Allow**, IPv4, **TCP 22**, source zone = the VM's zone **limited to the VM's IP**, destination zone **Gateway**, above that zone's "Block All Traffic". Then run the UDM steps below from the VM (`ssh root@<UDM>`), since your computer may still be blocked; the repository is on the VM too.
 
 **2. Find the UCI's interface and address** (SSH session on the UDM):
 
@@ -39,7 +41,17 @@ timeout 60 tcpdump -i any -nn -c 3 'ip6 and tcp dst port 8080'
 
 Lines look like `eth8 In IP6 fe80::xxxx:xxff:fexx:xxxx.41562 > fe80::….8080`. The interface (`eth8` here, the WAN port the UCI is on) is `IFACE`, and the first address (the UCI's, usually `fe80::…`) is `UCI_ADDR`. If nothing shows, try without `ip6 and` (some firmware uses IPv4) and use that address.
 
-**3. Read the UCI's inform key** (on the UDM; `mongosh` instead of `mongo` on some versions):
+**3. Read the UCI's inform key** (on the UDM). Which command depends on the UniFi Network version; `ps -eo args | grep -o 'unifi.active.db.mode=[a-z]*'` tells you.
+
+**UniFi Network 11 and later** (`db.mode=postgresql`):
+
+```bash
+su postgres -c "psql -h /run/postgresql -p 5434 -d unifi-network -Atc \"SELECT dynamic_part->>'x_authkey', length(dynamic_part->>'x_authkey') FROM config.device WHERE model='UCI'\""
+```
+
+It prints `<key>|32`: the key is the part **before** the `|` (the 32 is its length). If the database isn't found on 5434, `ls /run/postgresql/` lists the sockets (`.s.PGSQL.<port>`).
+
+**Older versions** (MongoDB; `mongosh` instead of `mongo` on some):
 
 ```bash
 mongo --quiet --port 27117 ace --eval 'db.device.find({model: "UCI"}, {_id: 0, mac: 1, x_authkey: 1}).forEach(printjson)'
@@ -47,7 +59,7 @@ mongo --quiet --port 27117 ace --eval 'db.device.find({model: "UCI"}, {_id: 0, m
 
 `x_authkey` is 32 hex characters. Treat it like a password: don't paste it anywhere except step 5. It changes if the UCI is re-adopted.
 
-**4. Install the capture script on the UDM** (from a computer with this repository, replacing `<UDM>`, `<IFACE>` and `<UCI_ADDR>`):
+**4. Install the capture script on the UDM** (from the repository folder on the VM, or any computer with the repository that can SSH to the UDM, replacing `<UDM>`, `<IFACE>` and `<UCI_ADDR>`):
 
 ```bash
 ssh root@<UDM> 'mkdir -p /data/pulse-uci && cat > /data/pulse-uci/capture.sh && chmod 755 /data/pulse-uci/capture.sh' < monitoring/uci/udm-capture.sh
@@ -78,11 +90,14 @@ echo '<the line>' >> /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authoriz
 
 setup.sh switches the timer on and does one read: it should say how many channels it decoded. Then Grafana → **Cable modem (UCI)**.
 
+The line isn't a secret (a public key that only works from the VM and only runs the capture script), so there's no need to save it: `sudo ./monitoring/uci/setup.sh --print-line` prints it again whenever you need it.
+
 ## Troubleshooting
 
 `journalctl -u pulse-uci-metrics -n 20` says why a read failed. `sudo ./monitoring/uci/setup.sh --test` does one read now.
 
-- **After a UniFi OS update** ("Cable modem monitor stopped"): updates can reset `/root/.ssh/authorized_keys`. Add the line from step 6 again (`cat /etc/pulse-uci/capture_key.pub` on the VM gives the key). If the update changed the UDM's SSH host key, re-run setup.sh to compare and re-pin it.
+- **After a UniFi OS update** ("Cable modem monitor stopped"): updates can reset `/root/.ssh/authorized_keys` (`/data` survives). On the VM, `sudo ./monitoring/uci/setup.sh --print-line` prints the line and the commands to add it on the UDM; then `sudo ./monitoring/uci/setup.sh --test`. If SSH was switched off by the update, turn it on again (step 1). If the update changed the UDM's SSH host key (`Host key verification failed`), re-run `sudo ./monitoring/uci/setup.sh --udm <UDM>` to compare and re-pin it (keep the stored inform key).
+- **Timeout connecting to the UDM:** SSH is off, or the firewall blocks the VM (step 1).
 - **`decrypt failed`:** the UCI was re-adopted and has a new inform key. Repeat step 3 and re-run setup.sh (answer `n` to keeping the stored key).
 - **`no complete inform`:** check `IFACE` / `UCI_ADDR` in `/data/pulse-uci/capture.conf` (step 2).
 - **`Permission denied (publickey)`:** the authorized_keys line is missing, or `from=` doesn't match the VM's address.
