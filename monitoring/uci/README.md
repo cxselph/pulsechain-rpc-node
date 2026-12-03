@@ -23,7 +23,7 @@ The UCI already sends its full status (every channel's lock, power, SNR and erro
 
 Nothing is sent to the modem and no UniFi setting is changed. The helper runs as a throwaway systemd user with a read-only system and can reach no address except the UDM. The UDM's SSH host key is pinned (you compare the fingerprint once). The SSH key and the inform key are kept root-only in `/etc/pulse-uci/` and passed to the helper as systemd credentials. The metrics contain no MAC addresses or serial numbers.
 
-Based on the approach of Ryan Robb's [uci-inform-exporter](https://gitlab.com/robry84/uci-inform-exporter) (MIT; see `NOTICE`), reimplemented here as a systemd helper: no container image or pip packages, the host key pinned, and stale channels dropped on every read.
+Based on the approach of Ryan Robb's [uci-inform-exporter](https://gitlab.com/robry84/uci-inform-exporter) (MIT; see `NOTICE`), reimplemented here as a systemd helper: no container image or pip packages, the host key pinned, and a channel that is no longer reported dropped after 15 minutes.
 
 ## Set up
 
@@ -109,3 +109,4 @@ To turn it off: `sudo ./monitoring/uci/setup.sh --remove`, delete the `pulse-uci
 - **Upstream** (modem → ISP) is where noise in the coax shows first: low-frequency channels (5–25 MHz) stop locking, the modem raises its transmit power on the rest (normal ≈ 35–48 dBmV, 50+ is near its limit), and T3 timeouts appear (its ranging requests go unanswered). Loose or corroded connectors, open splitter ports and damaged cable are the usual causes; otherwise it's the ISP's plant.
 - **Downstream** (ISP → modem): power roughly −7 to +7 dBmV is ideal (±15 acceptable), SNR 36 dB or more is good, and uncorrectable codewords mean lost data.
 - Rows the modem shows for unassigned channels (0 MHz, or upstream slots of type "unknown" with no power) are left out.
+- **Not every status message lists every channel**: a UCI was seen sending 22–28 of its 29 downstream channels, varying from minute to minute. A channel missing from a read keeps its last values for up to 15 minutes, so counts and graphs stay steady; one that's really gone drops out after that. `pulse_uci_channels_held` shows how many are being carried over, and `pulse_uci_inform_rows` how many rows each read actually had (`kind="reported"`) and how many of those were placeholders (`kind="placeholder"`).

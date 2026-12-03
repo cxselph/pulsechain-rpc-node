@@ -481,6 +481,37 @@ assert m["pulse_uci_last_run_ok"] == 0 and "pulse_uci_channel_locked" not in "".
 assert m['pulse_uci_docsis_events_total{kind="t3"}'] == 3, "counters survive a failed run"
 print("PASS: wrong inform key reports a failed run, keeps counters")
 
+# A read that leaves out a channel row keeps it (last values) for 15 min, then drops it.
+h = tempfile.mkdtemp()
+t0 = 1_800_000_000
+m, r = run(pcap(inform(doc)), h, extra={"PULSE_UCI_TEST_NOW": str(t0)})
+ch3 = "pulse_uci_channel_locked" + L(direction="down", type="scqam", channel=3, frequency_mhz="483")
+assert m[ch3] == 1 and m["pulse_uci_channels_held" + L(direction="down", type="scqam")] == 0
+assert m["pulse_uci_inform_rows" + L(direction="down", type="scqam", kind="reported")] == 3
+assert m["pulse_uci_inform_rows" + L(direction="down", type="scqam", kind="placeholder")] == 1
+partial = dict(doc, ds_table=[row(1, 507), row(2, 0, "Not Locked", "-60.0", "-4.2")])
+m, r = run(pcap(inform(partial)), h, extra={"PULSE_UCI_TEST_NOW": str(t0 + 60)})
+assert m[ch3] == 1, "a channel missing from one read is kept"
+assert m["pulse_uci_channel_codewords_total" + L(direction="down", type="scqam", channel=3, frequency_mhz="483", kind="uncorrectable")] == 7
+assert m["pulse_uci_channels_assigned" + L(direction="down", type="scqam")] == 2
+assert m["pulse_uci_channels_held" + L(direction="down", type="scqam")] == 1
+assert m["pulse_uci_inform_rows" + L(direction="down", type="scqam", kind="reported")] == 2
+assert "(1 held from earlier reads)" in r.stdout, r.stdout
+# Back in the next read: fresh values, not held.
+back = dict(doc, ds_table=[row(1, 507), row(3, 483, unc=9)])
+m, r = run(pcap(inform(back)), h, extra={"PULSE_UCI_TEST_NOW": str(t0 + 120)})
+assert m["pulse_uci_channel_codewords_total" + L(direction="down", type="scqam", channel=3, frequency_mhz="483", kind="uncorrectable")] == 9
+assert m["pulse_uci_channels_held" + L(direction="down", type="scqam")] == 0
+# Missing for longer than 15 min: dropped.
+m, r = run(pcap(inform(partial)), h, extra={"PULSE_UCI_TEST_NOW": str(t0 + 120 + 14 * 60)})
+assert m[ch3] == 1
+m, r = run(pcap(inform(partial)), h, extra={"PULSE_UCI_TEST_NOW": str(t0 + 120 + 16 * 60)})
+assert ch3 not in m and m["pulse_uci_channels_assigned" + L(direction="down", type="scqam")] == 1
+assert m["pulse_uci_channels_held" + L(direction="down", type="scqam")] == 0
+# Upstream unlocked channel stays reported as unlocked throughout.
+assert m["pulse_uci_channel_locked" + L(direction="up", type="scqam", channel=4, frequency_mhz="22.8")] == 0
+print("PASS: a channel left out of a read is held 15 min with its last values, then dropped")
+
 open(cap, "wb").write(b"")
 n = tempfile.mkdtemp()
 r = subprocess.run([sys.executable, helper], env=dict(os.environ, STATE_DIRECTORY=n), capture_output=True, text=True)
