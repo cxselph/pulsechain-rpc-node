@@ -16,7 +16,7 @@ import control  # noqa: E402
 from werkzeug.security import generate_password_hash  # noqa: E402
 
 PASSWORD = "correct horse battery staple"
-BASE = "https://rpc.home"
+BASE = "https://rpc.home.example.com"
 
 
 def fake_status(**over):
@@ -66,7 +66,7 @@ class AppTest(unittest.TestCase):
         control.collect_status = lambda: self.status
         self.app = control.create_app({
             "TESTING": True, "SECRET_KEY": "test-secret",
-            "PASSWORD_HASH": generate_password_hash(PASSWORD), "TRUSTED_HOSTS": ["rpc.home"],
+            "PASSWORD_HASH": generate_password_hash(PASSWORD), "TRUSTED_HOSTS": ["rpc.home.example.com"],
         })
         self.c = self.app.test_client()
 
@@ -470,7 +470,7 @@ class AppTest(unittest.TestCase):
         self.login()
         html = self.c.get("/", base_url=BASE).get_data(as_text=True)
         self.assertIn("Wallet settings", html)
-        for text in ("<code>369</code>", "<code>https://rpc.home</code>", "<code>PLS</code>", "wss://rpc.home",
+        for text in ("<code>369</code>", "<code>https://rpc.home.example.com</code>", "<code>PLS</code>", "wss://rpc.home.example.com",
                      "https://ipfs.scan.pulsechain.com", 'data-copy="369"', 'data-chain-id="0x171"', "Add to MetaMask"):
             self.assertIn(text, html)
         self.assertNotIn("style=", html)
