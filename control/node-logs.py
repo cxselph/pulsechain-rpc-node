@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """node-logs: keep the last lines of the node's logs where the control page can read them.
 
-Follows `docker logs -f` for go-pulse and Prysm (as the repo owner, from a
+Follows `docker logs -f` for go-pulse, Prysm and the validator client (as the repo owner, from a
 systemd service) and writes the last MAX_LINES lines of each to
 STATE_DIR/live/<container>.log every couple of seconds. The control page only
 reads those files; it never gets Docker access.
@@ -24,8 +24,9 @@ import time
 
 STATE_DIR = os.environ.get("NODE_CONTROL_STATE", "/var/lib/node-control/state")
 LIVE_DIR = os.path.join(STATE_DIR, "live")
-CONTAINERS = os.environ.get("NODE_LOGS_CONTAINERS", "pulse-geth pulse-beacon").split()
+CONTAINERS = os.environ.get("NODE_LOGS_CONTAINERS", "pulse-geth pulse-beacon pulse-validator").split()
 MAX_LINES = 500
+MISSING_WAIT = 30  # a container that doesn't exist (validator switched off): look again this often
 MAX_LINE_CHARS = 2000
 WRITE_EVERY = 2.0
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
@@ -64,11 +65,22 @@ class Follower:
                 stop.wait(30)
                 continue
             with p:  # closes the pipe and reaps the process
+                got = []
                 for raw in p.stdout:
+                    if len(got) < 2:
+                        got.append(raw)
+                    if "No such container" in raw and len(got) == 1:
+                        continue  # handled below, without filling the log every 30 s
                     self.add(raw)
                     if stop.is_set():
                         break
                 p.kill()
+            if len(got) == 1 and "No such container" in got[0]:
+                first = True  # when it appears, take its whole recent log
+                if not self.lines or not self.lines[-1].startswith("[node-logs]"):
+                    self.add(f"[node-logs] {self.name} doesn't exist (switched off?). Waiting for it to start.")
+                stop.wait(MISSING_WAIT)
+                continue
             stop.wait(3)
 
     def write(self):

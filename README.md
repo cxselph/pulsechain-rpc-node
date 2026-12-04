@@ -156,7 +156,7 @@ Printed by the installer and by `./status.sh` (source address of the default rou
 | New RPC URL | `http://YOUR_LAN_IP:8545` |
 | Chain ID | `369` |
 | Currency Symbol | `PLS` |
-| Block explorer URL | `https://scan.pulsechain.com` |
+| Block explorer URL | `https://ipfs.scan.pulsechain.com` |
 
 **Example:** if the node host is `192.168.1.50`, set the RPC URL to `http://192.168.1.50:8545`.
 
@@ -169,7 +169,7 @@ Use the same network parameters:
 | RPC URL | `http://YOUR_LAN_IP:8545` |
 | Chain ID | `369` |
 | Symbol | `PLS` |
-| Explorer | `https://scan.pulsechain.com` |
+| Explorer | `https://ipfs.scan.pulsechain.com` |
 
 Mobile wallets must reach the node over the **same LAN** (or a VPN you configure yourself; VPN setup is out of scope for this guide).
 
@@ -319,7 +319,8 @@ A phone-friendly page, served through the HTTPS front end, that shows node healt
 - **Uptime** (if monitoring is installed): days without an outage over an hour and since when, ready now and which part fails, ready %, 30-day uptime, downtime, outages and inbound peers.
 - **Validator** (once `validator/` is set up): switched off, stopped, doppelganger wait or attesting; status, balance, slots since the last attestation, target votes over 24 h, slashing-protection refusals and the fee recipient (numbers from the monitoring stack). A switched-on validator that isn't running, one that's missing attestations, slashed or exiting, or slashing protection refusing to sign turns the banner red. Switching it on stays an SSH step (`sudo ./validator/enable.sh`).
 - **Validator key check** (`/validator/check`, the **Check deposits** and **Check status & withdrawal** buttons on the Validator card, also while it's switched off): read-only. It asks the local beacon state for the key (status such as Pending or Active, index, balance, activation epochs) and scans the deposit contract (`0x3693…3693`) for the last ~3.5 days, because a new deposit reaches the beacon state only after up to about 12 hours. It decodes the withdrawal credentials and compares them with your address. Before a deposit, the answer you want is "No deposit for this key yet". A deposit for your key that pays anywhere else turns the page red. Set `VALIDATOR_PUBKEYS` (from `deposit_data-*.json`) and optionally `VALIDATOR_WITHDRAWAL_ADDRESS` in `control/.env`. Without the address it compares with the fee recipient. Any key can also be pasted on the page.
-- **Console** (`/console`): the last 500 lines of go-pulse and Prysm logs, updating every 3 s, with the sync numbers on top, a "sync lines only" filter, pause, and warnings/errors coloured. It's read-only. A separate `node-control-logs` service follows `docker logs` as the repo owner and keeps those lines in `/var/lib/node-control/state/live/`, so the page still has no Docker access.
+- **Block proposals** (Validator card → Blocks proposed, `/validator/proposals`, `/validator/block/<n>`): read-only. While the validator is switched on, the every-minute watchdog asks Prysm which slots the keys in `VALIDATOR_PUBKEYS` are due to propose (`/eth/v1/validator/duties/proposer/<epoch>`), and once a slot has passed it reads the block there: block number, transaction count, gas used, fee recipient, and the tips (priority fees) earned from go-pulse's receipts. No block at that slot, or one by another validator, counts as missed. Results go to `/var/lib/node-control/state/proposals.json`. The block page lists every transaction in a proposed block (from, to, value, tip, failed or not), read live from go-pulse. A proposed block that paid any address other than `FEE_RECIPIENT` turns the page red. If the watchdog couldn't look (VM off or busy), it looks back up to about a day; anything older is listed as not watched. Block and transaction links go to `CONTROL_EXPLORER_URL` in `control/.env`: by default https://ipfs.scan.pulsechain.com (it redirects `/block/<n>` and `/tx/<hash>` to the latest IPFS build; scan.pulsechain.com itself is only a landing page now). A self-hosted copy of the explorer routes with `#/`, so give it with `/#` at the end (`https://scan.example.com/#`); without it the links open a blank page.
+- **Console** (`/console`): the last 500 lines of go-pulse, Prysm and validator client logs, updating every 3 s, with the sync numbers on top, a "sync lines only" filter ("duty lines only" on the Validator tab: attestations, proposals, activation), pause, and warnings/errors coloured. The Validator tab says so while the validator container doesn't exist. It's read-only. A separate `node-control-logs` service follows `docker logs` as the repo owner and keeps those lines in `/var/lib/node-control/state/live/`, so the page still has no Docker access.
 - **Host card** (optional, `/host` for the full report): a read-only health report from the hypervisor this VM runs on (drives, UPS, guests, storage, backups, host updates), so you can see it away from home. See **Hypervisor report** below.
 - **Actions** (each behind a confirm screen, one at a time, all logged with output):
   - Check for updates
@@ -695,7 +696,7 @@ pulsechain-rpc-node/
 | Prysm-Pulse (consensus) | [gitlab.com/pulsechaincom/prysm-pulse](https://gitlab.com/pulsechaincom/prysm-pulse) |
 | Official mainnet documentation | [gitlab.com/pulsechaincom/pulsechain-mainnet](https://gitlab.com/pulsechaincom/pulsechain-mainnet) |
 | Checkpoint sync | [checkpoint.pulsechain.com](https://checkpoint.pulsechain.com) |
-| Block explorer | [scan.pulsechain.com](https://scan.pulsechain.com) |
+| Block explorer | [ipfs.scan.pulsechain.com](https://ipfs.scan.pulsechain.com) (scan.pulsechain.com is only a landing page now) |
 | Cable modem monitor approach (MIT) | [gitlab.com/robry84/uci-inform-exporter](https://gitlab.com/robry84/uci-inform-exporter) |
 
 This project is a convenience wrapper around the **official PulseChain Docker images**. It is an independent community project and is not affiliated with PulseChain Core unless otherwise stated.

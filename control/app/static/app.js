@@ -64,6 +64,9 @@
   const fullBtn = document.getElementById("console-full");
   const box = document.getElementById("console-box");
   const SYNC = /sync|import|snap|heal|forkchoice|download|checkpoint|backfill|head|peer|pivot|chain/i;
+  // Validator tab: the lines about its duties (attestations, block proposals, activation).
+  const DUTY = /attest|propos|block|deposit|activat|duties|doppelganger|slash|exit|balance/i;
+  const filterLabel = document.getElementById("console-filter-label");
   const MAX = 500;
   let tab = localStorage.getItem("console-tab") || root.dataset.tabs.split(",")[0];
   let seq = 0, paused = false, lines = [];
@@ -80,7 +83,7 @@
     const atBottom = out.scrollHeight - out.scrollTop - out.clientHeight < 40;
     const frag = document.createDocumentFragment();
     for (const l of lines) {
-      if (filter.checked && !SYNC.test(l)) continue;
+      if (filter.checked && !(tab === "validator" ? DUTY : SYNC).test(l)) continue;
       const div = document.createElement("div");
       div.textContent = l;               // never innerHTML: log text is untrusted
       const lv = level(l); if (lv) div.className = lv;
@@ -133,6 +136,7 @@
   }
   function select(name) {
     tab = name; seq = 0; lines = []; out.replaceChildren();
+    if (filterLabel) filterLabel.textContent = name === "validator" ? "duty lines only" : "sync lines only";
     try { localStorage.setItem("console-tab", name); } catch (e) {}
     for (const b of root.querySelectorAll(".tab")) b.classList.toggle("active", b.dataset.tab === name);
   }

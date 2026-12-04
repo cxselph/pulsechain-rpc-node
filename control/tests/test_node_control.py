@@ -176,7 +176,7 @@ class NodeControlTest(unittest.TestCase):
         self.assertNotIn("update.sh", self.calls_log())
 
     def test_control_change_rebuilds_page_when_installed(self):
-        self.write("control/.env", "PUBLIC_HOSTNAME=rpc.home\n", root=self.repo)  # installed (gitignored in real repo)
+        self.write("control/.env", "PUBLIC_HOSTNAME=rpc.home.example.com\n", root=self.repo)  # installed (gitignored in real repo)
         self.write("control/app/control.py", "# new\n"); self.commit("page tweak")
         r = nc.refresh(fetch=True)["repo"]
         self.assertEqual(r["incoming_areas"], ["control"])
