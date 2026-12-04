@@ -85,10 +85,10 @@ grep -q 'restrict,from="%s",command="%s"' "${CTL}/host-report-setup.sh" \
   && pass "hypervisor key: restrict + from + forced command" || fail "host-report-setup.sh must install a restricted, forced-command key"
 
 # --- Python tests --------------------------------------------------------------------
-if (cd "${CTL}" && python3 -m unittest tests/test_node_control.py tests/test_node_logs.py >/dev/null 2>&1); then
+if (cd "${CTL}" && python3 -m unittest tests/test_node_control.py tests/test_node_logs.py tests/test_proposals.py >/dev/null 2>&1); then
   pass "node-control and node-logs helper tests"
 else
-  (cd "${CTL}" && python3 -m unittest tests/test_node_control.py tests/test_node_logs.py) || true
+  (cd "${CTL}" && python3 -m unittest tests/test_node_control.py tests/test_node_logs.py tests/test_proposals.py) || true
   fail "node-control / node-logs helper tests"
 fi
 grep -q 'node-control-logs.service' "${CTL}/install.sh" && grep -q '^User=@USER@$' "${CTL}/systemd/node-control-logs.service" \

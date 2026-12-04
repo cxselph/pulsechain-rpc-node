@@ -67,6 +67,27 @@ class NodeLogsTest(unittest.TestCase):
         time.sleep(0.05); f.write()  # nothing new -> file untouched
         self.assertEqual(os.path.getmtime(path), mtime)
 
+    def test_missing_container_says_so_once(self):
+        # The validator while switched off: docker prints one error line and exits.
+        with open(os.path.join(self.bin, "docker"), "w") as fh:
+            fh.write(f'#!/bin/sh\necho x >> "{self.count}"\n'
+                     'echo "Error response from daemon: No such container: $5" >&2\nexit 1\n')
+        old_wait = nl.MISSING_WAIT
+        nl.MISSING_WAIT = 0.3
+        self.addCleanup(setattr, nl, "MISSING_WAIT", old_wait)
+        f = nl.Follower("pulse-validator")
+        stop = threading.Event()
+        t = threading.Thread(target=f.follow, args=(stop,), daemon=True)
+        t.start()
+        time.sleep(1.5)
+        stop.set(); t.join(5)
+        with open(self.count) as fh:
+            self.assertGreaterEqual(len(fh.read().split()), 3, "keeps looking for the container")
+        self.assertEqual(list(f.lines), ["[node-logs] pulse-validator doesn't exist (switched off?). Waiting for it to start."])
+
+    def test_validator_followed_by_default(self):
+        self.assertIn("pulse-validator", nl.CONTAINERS)
+
 
 if __name__ == "__main__":
     unittest.main()

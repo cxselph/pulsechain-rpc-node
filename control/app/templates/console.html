@@ -9,7 +9,7 @@
     {% for key, (label, _) in logs.items() %}
     <button class="tab" data-tab="{{ key }}">{{ label }}</button>
     {% endfor %}
-    <label class="toggle"><input type="checkbox" id="console-filter"> sync lines only</label>
+    <label class="toggle"><input type="checkbox" id="console-filter"> <span id="console-filter-label">sync lines only</span></label>
     <label class="toggle"><input type="checkbox" id="console-wrap" checked> wrap lines</label>
     <button id="console-pause">Pause</button>
     <button id="console-full" hidden>Full screen</button>

@@ -1,0 +1,180 @@
+"""proposals.py against a fake beacon node and go-pulse (no network)."""
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, ".."))
+import proposals as pr  # noqa: E402
+
+PK = "0x" + "ab" * 48
+OTHER = "0x" + "cd" * 48
+FEE = "0x" + "11" * 20
+GENESIS = 1_683_000_000
+
+
+class FakeNode:
+    """Answers the URLs proposals.py asks; slot -> block, epoch -> duties."""
+
+    def __init__(self):
+        self.head = 3200          # epoch 100
+        self.syncing = False
+        self.duties = {}          # epoch -> [(slot, pubkey, index)]
+        self.blocks = {}          # slot -> block message
+        self.receipts = {}        # block number -> receipts
+        self.fail_old_duties = False
+        self.calls = []
+
+    def __call__(self, url, body=None, timeout=15):
+        self.calls.append(url if body is None else body["method"])
+        if body is not None:
+            assert body["method"] == "eth_getBlockReceipts"
+            return {"result": self.receipts.get(int(body["params"][0], 16), [])}
+        path = url.split("3500", 1)[1]
+        if path == "/eth/v1/node/syncing":
+            return {"data": {"head_slot": str(self.head), "is_syncing": self.syncing}}
+        if path == "/eth/v1/beacon/genesis":
+            return {"data": {"genesis_time": str(GENESIS)}}
+        if path == "/eth/v1/config/spec":
+            return {"data": {"SECONDS_PER_SLOT": "10", "SLOTS_PER_EPOCH": "32"}}
+        if path.startswith("/eth/v1/validator/duties/proposer/"):
+            epoch = int(path.rsplit("/", 1)[1])
+            if self.fail_old_duties and epoch < self.head // 32:
+                raise RuntimeError("epoch too old")
+            return {"data": [{"slot": str(s), "pubkey": pk, "validator_index": str(i)}
+                             for s, pk, i in self.duties.get(epoch, [])]}
+        if path.startswith("/eth/v2/beacon/blocks/"):
+            slot = int(path.rsplit("/", 1)[1])
+            if slot not in self.blocks:
+                raise pr.NotFound(url)
+            return {"data": {"message": self.blocks[slot]}}
+        raise AssertionError(url)
+
+
+def block(proposer, number, txs=2, recipient=FEE, base_fee=100):
+    return {"proposer_index": str(proposer), "body": {"execution_payload": {
+        "block_number": str(number), "block_hash": "0x" + "ee" * 32, "fee_recipient": recipient,
+        "transactions": ["0x02"] * txs, "gas_used": "42000", "gas_limit": "30000000",
+        "base_fee_per_gas": str(base_fee)}}}
+
+
+class ProposalsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.node = FakeNode()
+        self.orig = pr.http_json
+        pr.http_json = self.node
+
+    def tearDown(self):
+        pr.http_json = self.orig
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def run_once(self, now=GENESIS + 40_000):
+        return pr.track(self.tmp, "http://127.0.0.1:3500", "http://127.0.0.1:8545", [PK], FEE)
+
+    def data(self):
+        with open(os.path.join(self.tmp, "proposals.json")) as fh:
+            return json.load(fh)
+
+    def test_scheduled_then_proposed_with_tips(self):
+        self.node.duties[100] = [(3210, PK, 77), (3211, OTHER, 5)]
+        self.run_once()
+        d = self.data()
+        self.assertEqual([(p["slot"], p["status"]) for p in d["proposals"]], [(3210, "scheduled")])
+        self.assertEqual(d["proposals"][0]["time"], GENESIS + 32100)
+        # The slot passes and our block is there.
+        self.node.head = 3215
+        self.node.blocks[3210] = block(77, 25_000_000)
+        self.node.receipts[25_000_000] = [
+            {"gasUsed": hex(21000), "effectiveGasPrice": hex(150)},   # tip 50/gas
+            {"gasUsed": hex(21000), "effectiveGasPrice": hex(100)},   # no tip
+        ]
+        log = self.run_once()
+        p = self.data()["proposals"][0]
+        self.assertEqual(p["status"], "proposed")
+        self.assertEqual((p["block_number"], p["txs"], p["tips_wei"], p["recipient_ok"]),
+                         (25_000_000, 2, str(21000 * 50), True))
+        self.assertIn("proposed block 25000000 at slot 3210 (2 transactions)", log)
+
+    def test_missed_and_other_proposer_and_wrong_recipient(self):
+        self.node.duties[100] = [(3201, PK, 77), (3202, PK, 77), (3203, PK, 77)]
+        self.run_once()
+        self.node.head = 3210
+        self.node.blocks[3202] = block(99, 1)                       # someone else's block
+        self.node.blocks[3203] = block(77, 2, txs=0, recipient="0x" + "66" * 20)
+        self.run_once()
+        by = {p["slot"]: p for p in self.data()["proposals"]}
+        self.assertEqual(by[3201]["status"], "missed")
+        self.assertEqual(by[3202]["status"], "missed")
+        self.assertIn("validator 99", by[3202]["reason"])
+        self.assertEqual((by[3203]["status"], by[3203]["recipient_ok"], by[3203]["tips_wei"]), ("proposed", False, "0"))
+        self.assertNotIn("eth_getBlockReceipts", self.node.calls)  # empty block: no receipts call
+
+    def test_waits_for_settle_and_sync(self):
+        self.node.duties[100] = [(3210, PK, 77)]
+        self.node.head = 3211
+        self.run_once()
+        self.assertEqual(self.data()["proposals"][0]["status"], "scheduled")  # only 1 slot old
+        self.node.syncing = True
+        self.node.head = 3300
+        self.run_once()
+        d = self.data()
+        self.assertEqual(d["proposals"][0]["status"], "scheduled")
+        self.assertIn("syncing", d["note"])
+
+    def test_next_epoch_is_only_a_preview(self):
+        self.node.duties[101] = [(3240, PK, 77)]
+        self.run_once()
+        d = self.data()
+        self.assertEqual(d["proposals"], [])
+        self.assertEqual([u["slot"] for u in d["upcoming"]], [3240])
+        self.assertEqual(d["checked_epoch"], 100)
+
+    def test_backfill_after_gap(self):
+        self.run_once()                     # checked through epoch 100
+        self.node.head = 32 * 110 + 5       # 10 epochs later
+        self.node.duties[104] = [(32 * 104 + 7, PK, 77)]
+        self.node.blocks[32 * 104 + 7] = block(77, 9, txs=0)
+        self.run_once()
+        d = self.data()
+        self.assertEqual(d["checked_epoch"], 110)
+        self.assertEqual(d["proposals"][0]["status"], "proposed")
+        self.assertNotIn("gaps", d)
+
+    def test_old_duties_unavailable_marks_gap_once(self):
+        self.run_once()
+        self.node.head = 32 * 110 + 5
+        self.node.fail_old_duties = True
+        self.node.duties[110] = [(32 * 110 + 20, PK, 77)]
+        before = len(self.node.calls)
+        log = self.run_once()
+        d = self.data()
+        self.assertEqual(d["gaps"], [[101, 109]])
+        self.assertEqual(d["checked_epoch"], 110)
+        self.assertEqual(d["proposals"][0]["slot"], 32 * 110 + 20)
+        duty_calls = [c for c in self.node.calls[before:] if "duties" in c]
+        self.assertLessEqual(len(duty_calls), 3, "gives up on the backlog after one failure")
+        self.assertTrue(any("unavailable" in l for l in log))
+
+    def test_long_gap_beyond_backfill(self):
+        self.run_once()
+        self.node.head = 32 * (100 + pr.BACKFILL_EPOCHS + 50)
+        self.run_once()
+        d = self.data()
+        self.assertEqual(d["gaps"], [[101, 149]])          # older than the look-back window
+        self.assertEqual(d["checked_epoch"], 150 + pr.EPOCHS_PER_RUN - 1)  # catches up a bit per run
+
+    def test_no_keys_does_nothing(self):
+        self.assertEqual(pr.track(self.tmp, "http://x:3500", "http://x:8545", [], FEE), [])
+        self.assertEqual(self.node.calls, [])
+
+    def test_parse_pubkeys_and_tips(self):
+        self.assertEqual(pr.parse_pubkeys(f" {PK.upper().replace('0X', '0x')}, junk ,{OTHER}"), [PK, OTHER])
+        self.assertEqual(pr.tips_wei([{"gasUsed": "0x2", "effectiveGasPrice": "0x5"}], 7), 0)  # never negative
+
+
+if __name__ == "__main__":
+    unittest.main()

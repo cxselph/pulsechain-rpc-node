@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Block {{ p.block_number }}{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('validator_proposals') }}">← All proposals</a></p>
+<h1>Block {{ p.block_number | num }}</h1>
+<p class="hint">Proposed by your validator at slot {{ p.slot | num }}, {{ p.time | when }}. Read live from this node's go-pulse.
+  <a href="{{ EXPLORER }}/block/{{ p.block_number }}" target="_blank" rel="noopener noreferrer">Open in the explorer</a></p>
+{% if error %}<p class="msg error">Couldn't read the block from go-pulse: {{ error }}</p>
+{% else %}
+<section class="card">
+  <dl>
+    <dt>Transactions</dt><dd>{{ b.count | num }}</dd>
+    <dt>Gas used</dt><dd>{{ b.gas_used | num }} of {{ b.gas_limit | num }}{% if b.gas_limit %} ({{ '%.0f%%' % (100 * b.gas_used / b.gas_limit) }}){% endif %}</dd>
+    <dt>Tips to you</dt><dd>{{ b.tips_wei | pls }} PLS</dd>
+    <dt>Burned (base fee)</dt><dd>{{ b.burned_wei | pls }} PLS</dd>
+    <dt>Fee recipient</dt><dd><code>{{ b.miner }}</code>{% if p.recipient_ok is true %} <span class="good">yours</span>{% elif p.recipient_ok is false %} <span class="bad">not your fee recipient</span>{% endif %}</dd>
+    <dt>Hash</dt><dd><code>{{ b.hash }}</code></dd>
+  </dl>
+</section>
+<section class="card">
+  {% if not b.txs %}<p>An empty block: no transactions were waiting.</p>
+  {% else %}
+  <div class="table-scroll"><table class="list">
+    <tr><th class="num">#</th><th>Transaction</th><th>From</th><th>To</th><th class="num">Value (PLS)</th><th class="num">Tip (PLS)</th><th></th></tr>
+    {% for t in b.txs %}
+    <tr>
+      <td class="num">{{ loop.index0 }}</td>
+      <td><a href="{{ EXPLORER }}/tx/{{ t.hash }}" target="_blank" rel="noopener noreferrer"><code>{{ t.hash[:10] }}…</code></a></td>
+      <td><code>{{ t.from[:8] }}…{{ t.from[-4:] }}</code></td>
+      <td>{% if t.to %}<code>{{ t.to[:8] }}…{{ t.to[-4:] }}</code>{% else %}<span class="hint">new contract</span>{% endif %}{% if t.method %} <span class="hint">{{ t.method }}</span>{% endif %}</td>
+      <td class="num">{{ t.value_wei | pls }}</td>
+      <td class="num">{{ t.tip_wei | pls }}</td>
+      <td>{% if t.ok is false %}<span class="bad">failed</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table></div>
+  {% if b.count > b.txs | length %}<p class="hint">Showing the first {{ b.txs | length | num }} of {{ b.count | num }}.</p>{% endif %}
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

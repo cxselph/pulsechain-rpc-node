@@ -147,6 +147,21 @@
   </dl>
   {% if v.state == 'doppelganger' %}<p class="hint">After every start it waits 2-3 epochs (about 10-16 minutes) to make sure these keys aren't signing anywhere else. Missing those attestations is expected.</p>{% endif %}
   {% if not v.has_metrics %}<p class="hint">Numbers come from the monitoring stack once it scrapes the validator.</p>{% endif %}
+  {% set pr = v.proposals %}
+  {% if pr %}
+  <h3 class="sub">Blocks proposed</h3>
+  {% if pr.bad_recipient %}<p class="bad">{{ pr.bad_recipient | length }} proposed block(s) paid a different fee recipient. <a href="{{ url_for('validator_proposals') }}">See which</a></p>{% endif %}
+  <dl>
+    <dt>Proposed</dt><dd>{{ pr.proposed | num }}{% if pr.missed %} · <span class="bad">{{ pr.missed | num }} missed</span>{% endif %}{% if pr.proposed %} · {{ pr.txs | num }} transactions · {{ pr.tips_wei | pls }} PLS in tips{% endif %}</dd>
+    {% if pr.upcoming %}<dt>Next</dt><dd>slot {{ pr.upcoming[0].slot | num }} · {{ pr.upcoming[0].time | when }}</dd>{% endif %}
+    {% for x in (pr.proposals | rejectattr('status', 'equalto', 'scheduled') | list)[:3] %}
+    <dt>{{ x.time | when }}</dt><dd>{% if x.status == 'proposed' %}<a href="{{ url_for('validator_block', number=x.block_number) }}">block {{ x.block_number | num }}</a> · {{ x.txs | num }} txs · {{ x.tips_wei | pls }} PLS{% else %}<span class="bad">missed</span> (slot {{ x.slot | num }}){% endif %}</dd>
+    {% endfor %}
+  </dl>
+  {% if not pr.proposals and not pr.upcoming %}<p class="hint">{{ pr.note or "None yet. Each validator is picked at random to propose now and then, so it can take days or weeks." if pr.exists else "Not checked yet: the watchdog looks every minute once VALIDATOR_PUBKEYS is set in control/.env." }}</p>{% endif %}
+  {% if pr.stale %}<p class="hint warn">Last checked {{ pr.updated | when }}: the watchdog may not be running.</p>{% endif %}
+  <p class="hint"><a href="{{ url_for('validator_proposals') }}">All proposals</a> · <a href="{{ url_for('console') }}">Watch the validator's log</a></p>
+  {% endif %}
   <div class="actions">
     {% set vname = 'stop-validator' if v.running else 'start-validator' %}
     <form method="post" action="{{ url_for('action', name=vname) }}">

@@ -32,9 +32,9 @@ h2 { font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.04em; colo
 .banner.yellow { background: var(--yellow-bg); } .banner.yellow strong { color: var(--warn); }
 .banner.red { background: var(--red-bg); } .banner.red strong { color: var(--bad); }
 .big { font-size: 1.5rem; font-weight: 600; margin: 0 0 8px; }
-dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0; }
+dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 0; }
 dt { color: var(--muted); }
-dd { margin: 0; }
+dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }  /* long addresses wrap on a phone */
 .good { color: var(--good); } .bad { color: var(--bad); } .hint { color: var(--muted); font-size: 0.9rem; }
 .msg { padding: 10px 14px; border-radius: 10px; margin: 0 0 14px; }
 .msg.ok, .msg.running { background: var(--run-bg); } .msg.error { background: var(--red-bg); }
@@ -99,3 +99,9 @@ pre.report .mark { font-weight: 700; }
 .report-issues .mark { font-weight: 700; display: inline-block; width: 1.1em; }
 .report-issues .warn .mark { color: var(--warn); } .report-issues .bad .mark { color: var(--bad); }
 .report-issues li.warn, .report-issues li.bad { color: var(--fg); }
+h3.sub { font-size: 1rem; margin: 16px 0 8px; }
+.table-scroll { overflow-x: auto; }
+table.list { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+table.list th, table.list td { text-align: left; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--line); vertical-align: top; white-space: nowrap; }
+table.list th { color: var(--muted); font-weight: 500; }
+table.list td.num, table.list th.num { text-align: right; }

@@ -514,6 +514,103 @@ class AppTest(unittest.TestCase):
             control.prom_scalar = orig
             control._readiness_cache.update(at=0.0, data=None)
 
+    # --- block proposals --------------------------------------------------------------
+    FEE = "0x000000000000000000000000000000000000dead"
+
+    def write_proposals(self, proposals, **extra):
+        data = {"updated": int(time.time()), "checked_epoch": 100, "proposals": proposals}
+        data.update(extra)
+        with open(os.path.join(self.state, "proposals.json"), "w") as fh:
+            json.dump(data, fh)
+
+    def proposed(self, slot, number, txs=3, tips=2 * 10**18, ok=True):
+        return {"slot": slot, "epoch": slot // 32, "time": 1_764_000_000 + slot, "status": "proposed",
+                "block_number": number, "txs": txs, "gas_used": 15_000_000, "gas_limit": 30_000_000,
+                "tips_wei": str(tips), "fee_recipient": self.FEE if ok else "0x" + "66" * 20, "recipient_ok": ok}
+
+    def test_card_without_proposals_yet(self):
+        self.login()
+        self.status = with_validator(status=3.0)
+        html = self.c.get("/", base_url=BASE).get_data(as_text=True)
+        self.assertIn("Blocks proposed", html); self.assertIn("Not checked yet", html)
+        self.write_proposals([])
+        self.status = with_validator(status=3.0)
+        html = self.c.get("/", base_url=BASE).get_data(as_text=True)
+        self.assertIn("None yet", html)
+        self.status = with_validator(enabled=False)
+        self.assertNotIn("Blocks proposed", self.c.get("/", base_url=BASE).get_data(as_text=True))
+
+    def test_card_and_list_show_proposals(self):
+        self.login()
+        future = int(time.time()) + 300
+        self.write_proposals([self.proposed(3210, 25_000_000),
+                              {"slot": 3300, "status": "missed", "time": 1_764_003_300, "reason": "no block at this slot"},
+                              {"slot": 9999, "status": "scheduled", "time": future}],
+                             gaps=[[101, 109]])
+        self.status = with_validator(status=3.0)
+        p = self.status["validator"]["proposals"]
+        self.assertEqual((p["proposed"], p["missed"], p["txs"], p["tips_wei"]), (1, 1, 3, 2 * 10**18))
+        self.assertEqual([u["slot"] for u in p["upcoming"]], [9999])
+        html = self.c.get("/", base_url=BASE).get_data(as_text=True)
+        self.assertIn('href="/validator/block/25000000"', html)
+        self.assertIn("2.00 PLS", html); self.assertIn("1 missed", html); self.assertIn("slot 9,999", html)
+        self.assertNotIn("fee recipient", self.status["health"][1])
+        html = self.c.get("/validator/proposals", base_url=BASE).get_data(as_text=True)
+        self.assertIn("25,000,000", html); self.assertIn("no block at this slot", html)
+        self.assertIn("101–109", html); self.assertIn("50%", html)
+
+    def test_wrong_fee_recipient_is_red(self):
+        self.login()
+        self.write_proposals([self.proposed(3210, 25_000_000, ok=False)])
+        self.status = with_validator(status=3.0)
+        self.assertEqual(self.status["health"][0], "red")
+        self.assertIn("different fee recipient", self.status["health"][1])
+        self.assertIn("Fee recipient mismatch", self.c.get("/validator/proposals", base_url=BASE).get_data(as_text=True))
+
+    def test_block_page_lists_transactions(self):
+        self.assertEqual(self.c.get("/validator/block/25000000", base_url=BASE).status_code, 302)  # signed out
+        self.login()
+        self.write_proposals([self.proposed(3210, 25_000_000)])
+        a, b = "0x" + "a1" * 20, "0x" + "b2" * 20
+        blk = {"hash": "0x" + "ee" * 32, "timestamp": hex(1_764_000_000), "miner": self.FEE, "baseFeePerGas": hex(100),
+               "gasUsed": hex(63000), "gasLimit": hex(30_000_000), "transactions": [
+                   {"hash": "0x" + "01" * 32, "from": a, "to": b, "value": hex(5 * 10**18), "input": "0xa9059cbb" + "00" * 64},
+                   {"hash": "0x" + "02" * 32, "from": b, "to": None, "value": "0x0", "input": "0x6080"}]}
+        receipts = [{"transactionHash": "0x" + "01" * 32, "gasUsed": hex(21000), "effectiveGasPrice": hex(150), "status": "0x1"},
+                    {"transactionHash": "0x" + "02" * 32, "gasUsed": hex(42000), "effectiveGasPrice": hex(100), "status": "0x0",
+                     "contractAddress": a}]
+        calls = []
+        orig = control._rpc
+        self.addCleanup(setattr, control, "_rpc", orig)
+
+        def rpc(method, params, timeout=15):
+            calls.append((method, params))
+            return blk if method == "eth_getBlockByNumber" else receipts
+        control._rpc = rpc
+        html = self.c.get("/validator/block/25000000", base_url=BASE).get_data(as_text=True)
+        self.assertEqual(calls[0], ("eth_getBlockByNumber", [hex(25_000_000), True]))
+        self.assertIn("0xa1a1a1…a1a1", html); self.assertIn("new contract", html); self.assertIn("failed", html)
+        self.assertIn("0xa9059cbb", html); self.assertIn("5.00", html)
+        self.assertIn(f"/tx/0x{'01' * 32}", html)
+        b_ = control.proposed_block(25_000_000)
+        self.assertEqual(b_["tips_wei"], 21000 * 50); self.assertEqual(b_["burned_wei"], 100 * 63000)
+        # Only blocks this validator proposed.
+        self.assertEqual(self.c.get("/validator/block/1", base_url=BASE).status_code, 404)
+        control._rpc = lambda *a, **k: (_ for _ in ()).throw(OSError("go-pulse down"))
+        self.assertIn("go-pulse down", self.c.get("/validator/block/25000000", base_url=BASE).get_data(as_text=True))
+
+    def test_fmt_pls(self):
+        self.assertEqual(control.fmt_pls(0), "0")
+        self.assertEqual(control.fmt_pls("1234560000000000000000"), "1,234.56")
+        self.assertEqual(control.fmt_pls(12_300_000_000_000_000), "0.0123")
+        self.assertEqual(control.fmt_pls(None), "—")
+        self.assertEqual(control.fmt_pls(1_050_000), "<0.000001")
+
+    def test_validator_console_tab(self):
+        self.login()
+        self.write_live("pulse-validator", 2, ["level=info msg=\"Submitted new attestations\"", "x"])
+        self.assertEqual(self.c.get("/console/validator.json", base_url=BASE).get_json()["seq"], 2)
+
     # --- console --------------------------------------------------------------------
     def write_live(self, container, seq, lines):
         os.makedirs(os.path.join(self.state, "live"), exist_ok=True)
@@ -525,7 +622,8 @@ class AppTest(unittest.TestCase):
         self.assertEqual(self.c.get("/console/geth.json", base_url=BASE).status_code, 401)
         self.login()
         html = self.c.get("/console", base_url=BASE).get_data(as_text=True)
-        self.assertIn('data-tabs="geth,beacon"', html); self.assertIn("go-pulse", html); self.assertIn("Prysm", html)
+        self.assertIn('data-tabs="geth,beacon,validator"', html); self.assertIn("go-pulse", html); self.assertIn("Prysm", html)
+        self.assertIn('data-tab="validator"', html); self.assertIn('id="console-filter-label"', html)
         self.assertNotIn("style=", html)
         self.assertIn('<main class="wide">', html)          # console uses the whole window width
         self.assertIn('id="console-wrap"', html); self.assertIn('id="console-full"', html)

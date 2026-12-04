@@ -77,6 +77,9 @@ WHILE_STOPPED = {"start-node", "check-updates"}
 # Wallet network settings shown on the page (PulseChain mainnet).
 CHAIN = {"name": "PulseChain", "chain_id": 369, "symbol": "PLS", "decimals": 18,
          "explorer": "https://scan.pulsechain.com"}
+# Where block / transaction links go: <EXPLORER>/block/<n>, <EXPLORER>/tx/<hash>. An explorer
+# with hash routes works too (e.g. https://scan.example.com/#).
+EXPLORER = (os.environ.get("CONTROL_EXPLORER_URL") or CHAIN["explorer"]).rstrip("/")
 
 # Node uptime, from the Prometheus recording rules in monitoring/.
 READINESS_QUERIES = {
@@ -134,7 +137,10 @@ BEACON_STATUS_TEXT = {
 }
 
 # Console: containers whose recent logs node-logs keeps in STATE_DIR/live.
-CONSOLE_LOGS = {"geth": ("go-pulse", "pulse-geth"), "beacon": ("Prysm", "pulse-beacon")}
+CONSOLE_LOGS = {"geth": ("go-pulse", "pulse-geth"), "beacon": ("Prysm", "pulse-beacon"),
+                "validator": ("Validator", "pulse-validator")}
+# A proposed block's transactions page lists at most this many.
+BLOCK_TX_LIMIT = 2000
 
 LOGIN_WINDOW = 15 * 60
 LOGIN_MAX_PER_IP = 5
@@ -170,6 +176,8 @@ def create_app(config=None):
     app.add_template_filter(fmt_num, "num")
     app.add_template_filter(fmt_ago, "ago")
     app.add_template_filter(fmt_day, "day")
+    app.add_template_filter(fmt_pls, "pls")
+    app.add_template_filter(fmt_time, "when")
     # Caddy on 127.0.0.1 is the only client; trust its one X-Forwarded-For hop.
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
@@ -226,7 +234,7 @@ def create_app(config=None):
             session["csrf"] = secrets.token_urlsafe(32)
         return {"csrf": session["csrf"], "hostname": PUBLIC_HOSTNAME or request.host, "ACTIONS": ACTIONS,
                 "REAUTH_ACTIONS": REAUTH_ACTIONS, "CHAIN": CHAIN, "CHECK_PUBKEYS": CHECK_PUBKEYS,
-                "DEPOSIT_CONTRACT": DEPOSIT_CONTRACT}
+                "DEPOSIT_CONTRACT": DEPOSIT_CONTRACT, "EXPLORER": EXPLORER}
 
     # --- routes ------------------------------------------------------------
     @app.get("/healthz")
@@ -314,6 +322,23 @@ def create_app(config=None):
         reports = [chain_check(k, expected) for k in keys]
         return render_template("validator_check.html", mode=mode, reports=reports, asked=asked,
                                expected=expected, expected_from="control/.env" if CHECK_ADDRESS else "fee recipient")
+
+    @app.get("/validator/proposals")
+    def validator_proposals():
+        return render_template("proposals.html", p=read_proposals(), v=collect_status().get("validator") or {})
+
+    @app.get("/validator/block/<int:number>")
+    def validator_block(number):
+        p = read_proposals()
+        mine = next((x for x in p["proposals"] if x.get("block_number") == number), None)
+        if not mine:
+            abort(404)  # only blocks this validator proposed
+        try:
+            block = proposed_block(number)
+            error = None
+        except Exception as e:  # noqa: BLE001
+            block, error = None, str(e) or e.__class__.__name__
+        return render_template("block.html", p=mine, b=block, error=error)
 
     @app.get("/host")
     def host():
@@ -490,6 +515,7 @@ def validator_state(s):
     v["metrics"] = {key: found.get(key) for key in VALIDATOR_QUERIES}
     status = v["metrics"].get("status")
     v["status_text"] = VALIDATOR_STATUS.get(int(status)) if status is not None else None
+    v["proposals"] = read_proposals() if v.get("enabled") else None
     if not v.get("enabled"):
         v["state"] = "off"
     elif not v["running"]:
@@ -530,6 +556,55 @@ def _rpc(method, params, timeout=15):
     if "error" in reply:
         raise RuntimeError(reply["error"].get("message", "RPC error"))
     return reply["result"]
+
+
+# --- block proposals -----------------------------------------------------------
+# node-control's watchdog writes STATE_DIR/proposals.json (control/proposals.py).
+
+def read_proposals():
+    """The proposal record, newest first, with totals. Empty when there is none yet."""
+    data = read_json(os.path.join(STATE_DIR, "proposals.json"), {}) or {}
+    rows = sorted((x for x in data.get("proposals") or [] if isinstance(x, dict)),
+                  key=lambda x: x.get("slot", 0), reverse=True)
+    proposed = [x for x in rows if x.get("status") == "proposed"]
+    tips = sum(int(x.get("tips_wei") or 0) for x in proposed)
+    now = time.time()
+    upcoming = sorted([x for x in (data.get("upcoming") or []) if x.get("time", 0) > now - 30]
+                      + [x for x in rows if x.get("status") == "scheduled" and x.get("time", 0) > now - 30],
+                      key=lambda x: x.get("slot", 0))
+    updated = data.get("updated")
+    return {"exists": bool(data), "proposals": rows, "proposed": len(proposed),
+            "missed": sum(1 for x in rows if x.get("status") == "missed"),
+            "txs": sum(x.get("txs") or 0 for x in proposed), "tips_wei": tips,
+            "upcoming": upcoming, "gaps": data.get("gaps") or [], "note": data.get("note"),
+            "updated": updated, "stale": bool(updated) and now - updated > 600,
+            "bad_recipient": [x for x in proposed if x.get("recipient_ok") is False]}
+
+
+def proposed_block(number):
+    """One block's transactions with what each paid the fee recipient (tip)."""
+    blk = _rpc("eth_getBlockByNumber", [hex(number), True])
+    if not blk:
+        raise RuntimeError("go-pulse doesn't have this block")
+    base_fee = _num(blk.get("baseFeePerGas") or 0)
+    receipts = {r["transactionHash"]: r for r in (_rpc("eth_getBlockReceipts", [hex(number)]) or [])}
+    txs, tips = [], 0
+    for tx in blk.get("transactions") or []:
+        r = receipts.get(tx.get("hash")) or {}
+        gas = _num(r.get("gasUsed") or 0)
+        price = _num(r.get("effectiveGasPrice") or tx.get("gasPrice") or 0)
+        tip = gas * max(0, price - base_fee)
+        tips += tip
+        txs.append({"hash": tx.get("hash"), "from": tx.get("from"), "to": tx.get("to"),
+                    "created": r.get("contractAddress") if not tx.get("to") else None,
+                    "value_wei": _num(tx.get("value") or 0), "gas_used": gas, "tip_wei": tip,
+                    "ok": _num(r["status"]) == 1 if "status" in r else None,
+                    "method": (tx.get("input") or "0x")[:10] if len(tx.get("input") or "0x") >= 10 else ""})
+    return {"number": number, "hash": blk.get("hash"), "time": _num(blk.get("timestamp") or 0),
+            "miner": blk.get("miner"), "gas_used": _num(blk.get("gasUsed") or 0),
+            "gas_limit": _num(blk.get("gasLimit") or 0), "base_fee": base_fee,
+            "count": len(txs), "txs": txs[:BLOCK_TX_LIMIT], "tips_wei": tips,
+            "burned_wei": base_fee * _num(blk.get("gasUsed") or 0)}
 
 
 # --- on-chain key check --------------------------------------------------------
@@ -825,6 +900,8 @@ def health(s):
         problems.append(f"validator is {VALIDATOR_STATUS.get(int(vm['status']), '?').lower()}")
     if v.get("state") == "running" and vm.get("status") == 3 and (vm.get("lag_slots") or 0) > 128:
         problems.append("validator is missing attestations")
+    if (v.get("proposals") or {}).get("bad_recipient"):
+        problems.append("a block the validator proposed paid a different fee recipient")
     if not el.get("up"):
         problems.append("go-pulse is not answering")
     if not cl.get("up"):
@@ -924,6 +1001,28 @@ def fmt_day(epoch):
     """Unix seconds -> YYYY-MM-DD (UTC), or "—"."""
     try:
         return datetime.fromtimestamp(float(epoch), timezone.utc).strftime("%Y-%m-%d")
+    except (TypeError, ValueError, OverflowError, OSError):
+        return "—"
+
+
+def fmt_pls(wei):
+    """Wei -> PLS for people: 1,234.56 / 0.0123 / 0."""
+    try:
+        pls = int(wei) / 10**18
+    except (TypeError, ValueError):
+        return "—"
+    if pls == 0:
+        return "0"
+    if pls >= 1:
+        return f"{pls:,.2f}"
+    text = f"{pls:.6f}".rstrip("0").rstrip(".")
+    return "<0.000001" if text == "0" else text
+
+
+def fmt_time(epoch):
+    """Unix seconds -> "2026-12-04 17:12 UTC", or "—"."""
+    try:
+        return datetime.fromtimestamp(float(epoch), timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     except (TypeError, ValueError, OverflowError, OSError):
         return "—"
 
