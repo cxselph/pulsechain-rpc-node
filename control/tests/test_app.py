@@ -471,7 +471,7 @@ class AppTest(unittest.TestCase):
         html = self.c.get("/", base_url=BASE).get_data(as_text=True)
         self.assertIn("Wallet settings", html)
         for text in ("<code>369</code>", "<code>https://rpc.home</code>", "<code>PLS</code>", "wss://rpc.home",
-                     "https://scan.pulsechain.com", 'data-copy="369"', 'data-chain-id="0x171"', "Add to MetaMask"):
+                     "https://ipfs.scan.pulsechain.com", 'data-copy="369"', 'data-chain-id="0x171"', "Add to MetaMask"):
             self.assertIn(text, html)
         self.assertNotIn("style=", html)
 
@@ -598,6 +598,26 @@ class AppTest(unittest.TestCase):
         self.assertEqual(self.c.get("/validator/block/1", base_url=BASE).status_code, 404)
         control._rpc = lambda *a, **k: (_ for _ in ()).throw(OSError("go-pulse down"))
         self.assertIn("go-pulse down", self.c.get("/validator/block/25000000", base_url=BASE).get_data(as_text=True))
+
+    def test_explorer_links(self):
+        self.login()
+        self.write_proposals([self.proposed(3210, 25_000_000)])
+        orig_rpc, orig_exp = control._rpc, control.EXPLORER
+        self.addCleanup(setattr, control, "_rpc", orig_rpc)
+        self.addCleanup(setattr, control, "EXPLORER", orig_exp)
+        control._rpc = lambda method, params, timeout=15: (
+            {"hash": "0x" + "ee" * 32, "transactions": [{"hash": "0x" + "01" * 32, "from": "0x" + "a1" * 20, "to": None}]}
+            if method == "eth_getBlockByNumber" else [])
+        # Default: the IPFS explorer, which redirects /block/<n> to its latest build (not the landing page).
+        html = self.c.get("/validator/block/25000000", base_url=BASE).get_data(as_text=True)
+        self.assertIn('href="https://ipfs.scan.pulsechain.com/block/25000000"', html)
+        self.assertIn(f'href="https://ipfs.scan.pulsechain.com/tx/0x{"01" * 32}"', html)
+        self.assertNotIn("//scan.pulsechain.com", html)
+        # A self-hosted copy routes with #/.
+        control.EXPLORER = "https://scan.example.com/#"
+        html = self.c.get("/validator/block/25000000", base_url=BASE).get_data(as_text=True)
+        self.assertIn('href="https://scan.example.com/#/block/25000000"', html)
+        self.assertIn(f'href="https://scan.example.com/#/tx/0x{"01" * 32}"', html)
 
     def test_fmt_pls(self):
         self.assertEqual(control.fmt_pls(0), "0")

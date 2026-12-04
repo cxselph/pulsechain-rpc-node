@@ -68,7 +68,7 @@
     <li class="{{ 'fail' if d.withdrawal.matches is false else 'ok' }}"><span class="dot"></span><div>
       <strong>{{ d.amount_pls | num }} PLS</strong> · block {{ d.block | num }} · deposit #{{ d.index | num }}<br>
       <span class="hint">to {{ d.withdrawal.address or d.withdrawal.kind }}{% if d.withdrawal.matches is false %} — not your address{% endif %}</span>
-      {% if d.tx %}<br><a href="{{ CHAIN.explorer }}/tx/{{ d.tx }}" target="_blank" rel="noopener noreferrer">transaction</a>{% endif %}
+      {% if d.tx %}<br><a href="{{ EXPLORER }}/tx/{{ d.tx }}" target="_blank" rel="noopener noreferrer">transaction</a>{% endif %}
     </div></li>
     {% endfor %}
   </ul>

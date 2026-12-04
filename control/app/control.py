@@ -76,9 +76,12 @@ WHILE_STOPPED = {"start-node", "check-updates"}
 
 # Wallet network settings shown on the page (PulseChain mainnet).
 CHAIN = {"name": "PulseChain", "chain_id": 369, "symbol": "PLS", "decimals": 18,
-         "explorer": "https://scan.pulsechain.com"}
-# Where block / transaction links go: <EXPLORER>/block/<n>, <EXPLORER>/tx/<hash>. An explorer
-# with hash routes works too (e.g. https://scan.example.com/#).
+         "explorer": "https://ipfs.scan.pulsechain.com"}
+# Where block / transaction links go: <EXPLORER>/block/<n>, <EXPLORER>/tx/<hash>.
+# Default: PulseChain's explorer on IPFS. scan.pulsechain.com is only a landing page now (links into
+# it lose the block/tx); ipfs.scan.pulsechain.com redirects /block/<n> to the current IPFS build's
+# #/block/<n>. A self-hosted copy of that build routes with "#/" and loads its scripts by relative
+# paths, so give it with /# at the end (https://scan.example.com/#), or the links open a blank page.
 EXPLORER = (os.environ.get("CONTROL_EXPLORER_URL") or CHAIN["explorer"]).rstrip("/")
 
 # Node uptime, from the Prometheus recording rules in monitoring/.
