@@ -519,6 +519,7 @@ def validator_state(s):
     status = v["metrics"].get("status")
     v["status_text"] = VALIDATOR_STATUS.get(int(status)) if status is not None else None
     v["proposals"] = read_proposals() if v.get("enabled") else None
+    v["earnings"] = read_earnings() if v.get("enabled") else None
     if not v.get("enabled"):
         v["state"] = "off"
     elif not v["running"]:
@@ -582,6 +583,53 @@ def read_proposals():
             "upcoming": upcoming, "gaps": data.get("gaps") or [], "note": data.get("note"),
             "updated": updated, "stale": bool(updated) and now - updated > 600,
             "bad_recipient": [x for x in proposed if x.get("recipient_ok") is False]}
+
+
+# --- earnings ------------------------------------------------------------------
+# node-control's watchdog writes STATE_DIR/earnings.json (control/earnings.py):
+# earned = finalized balance - principal + all withdrawals so far, plus hourly samples.
+GWEI = 10**9
+RECENT_DAYS = 7
+
+
+def _rate(earned_gwei, seconds, principal_gwei):
+    """(PLS per day in wei, APR %) over a span, or (None, None) when too short."""
+    if seconds < 3600 or not principal_gwei:
+        return None, None
+    seconds = int(seconds)
+    return earned_gwei * GWEI * 86400 // seconds, earned_gwei * 86400 * 365 / seconds / principal_gwei * 100
+
+
+def read_earnings():
+    """Lifetime earnings and rates for the Validator card. {"exists": False} until there are any."""
+    data = read_json(os.path.join(STATE_DIR, "earnings.json"), {}) or {}
+    now = time.time()
+    updated = data.get("updated")
+    out = {"exists": bool(data), "note": data.get("note"), "updated": updated,
+           "stale": bool(updated) and now - updated > 600, "ready": False}
+    if not data.get("caught_up") or data.get("earned_gwei") is None:
+        start, nxt, fin = data.get("start_block"), data.get("next_block"), data.get("finalized_block")
+        if start is not None and nxt is not None and fin and fin >= start:
+            out["progress_pct"] = min(100, int((nxt - start) * 100 / max(1, fin - start + 1)))
+        return out
+    earned = int(data["earned_gwei"])
+    principal = int(data.get("principal_gwei") or 0)
+    as_of = data.get("as_of") or now
+    since = data.get("activation_time") or as_of
+    withdrawals = data.get("withdrawals") or []
+    out.update(ready=True, earned_wei=earned * GWEI, withdrawn_wei=int(data.get("withdrawn_gwei") or 0) * GWEI,
+               withdrawal_count=data.get("withdrawal_count") or 0, as_of=as_of, since=since,
+               last_withdrawal=dict(withdrawals[-1], wei=int(withdrawals[-1]["gwei"]) * GWEI) if withdrawals else None)
+    out["per_day_wei"], out["apr"] = _rate(earned, as_of - since, principal)
+    out["days"] = (as_of - since) / 86400
+    out.update(recent_per_day_wei=None, recent_apr=None, recent_days=None)
+    # Recent rate: from the sample nearest RECENT_DAYS ago, once at least a day of samples exists.
+    older = [x for x in data.get("samples") or [] if as_of - x["t"] >= 86400]
+    if older:
+        base = min(older, key=lambda x: abs((as_of - x["t"]) - RECENT_DAYS * 86400))
+        out["recent_per_day_wei"], out["recent_apr"] = _rate(earned - int(base["earned_gwei"]), as_of - base["t"], principal)
+        out["recent_days"] = round((as_of - base["t"]) / 86400)
+    return out
 
 
 def proposed_block(number):

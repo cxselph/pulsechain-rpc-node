@@ -147,6 +147,23 @@
   </dl>
   {% if v.state == 'doppelganger' %}<p class="hint">After every start it waits 2-3 epochs (about 10-16 minutes) to make sure these keys aren't signing anywhere else. Missing those attestations is expected.</p>{% endif %}
   {% if not v.has_metrics %}<p class="hint">Numbers come from the monitoring stack once it scrapes the validator.</p>{% endif %}
+  {% set ea = v.earnings %}
+  {% if ea %}
+  <h3 class="sub">Earnings</h3>
+  {% if ea.ready %}
+  <dl>
+    <dt>Earned</dt><dd><strong>{{ ea.earned_wei | pls }} PLS</strong> since {{ ea.since | day }}{% if v.proposals and v.proposals.tips_wei %} · plus {{ v.proposals.tips_wei | pls }} PLS in tips{% endif %}</dd>
+    <dt>Withdrawn</dt><dd>{{ ea.withdrawn_wei | pls }} PLS in {{ ea.withdrawal_count | num }} withdrawal{{ '' if ea.withdrawal_count == 1 else 's' }}{% if ea.last_withdrawal %} · last {{ ea.last_withdrawal.wei | pls }} PLS {{ ea.last_withdrawal.time | when }}{% endif %}</dd>
+    {% if ea.per_day_wei is not none %}<dt>Rate</dt><dd>{{ ea.per_day_wei | pls }} PLS/day · {{ '%.2f%%' % ea.apr }} APR since activation{% if ea.recent_per_day_wei is not none %} · last {{ ea.recent_days }} day{{ '' if ea.recent_days == 1 else 's' }}: {{ ea.recent_per_day_wei | pls }} PLS/day · {{ '%.2f%%' % ea.recent_apr }}{% endif %}</dd>{% endif %}
+  </dl>
+  <p class="hint">Balance minus the 32M principal plus every withdrawal, as of the last finalized block ({{ ea.as_of | when }}). APR is in PLS, not dollars, and leaves out tips.</p>
+  {% elif ea.progress_pct is defined %}
+  <p class="hint">Counting past withdrawals: {{ ea.progress_pct }}% of the blocks since activation read. This takes a few minutes, once.</p>
+  {% else %}
+  <p class="hint">{{ ea.note or ("Not counted yet: the watchdog starts within a minute once VALIDATOR_PUBKEYS is set in control/.env." if not ea.exists else "Waiting for the activation block to be finalized.") }}</p>
+  {% endif %}
+  {% if ea.stale %}<p class="hint warn">Last counted {{ ea.updated | when }}: the watchdog may not be running.</p>{% endif %}
+  {% endif %}
   {% set pr = v.proposals %}
   {% if pr %}
   <h3 class="sub">Blocks proposed</h3>
