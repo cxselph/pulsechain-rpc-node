@@ -16,7 +16,9 @@ repo owner, which:
             or the WAN IP with BEACON_P2P_HOST_IP_AUTO=1, which it also keeps
             BEACON_P2P_HOST_IP in .env set to). While the validator is
             switched on, it also records the blocks it was due to propose
-            (proposals.py -> proposals.json, shown on the control page).
+            (proposals.py -> proposals.json) and what it has earned in total,
+            withdrawals included (earnings.py -> earnings.json), both shown
+            on the control page.
             What it restarts shows in the page's history.
 
 "apply-update" only fast-forwards to what is already merged on origin/main,
@@ -41,6 +43,7 @@ import uuid
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import proposals  # noqa: E402  (control/proposals.py, standard library only)
+import earnings  # noqa: E402  (control/earnings.py, standard library only)
 REPO = os.environ.get("NODE_CONTROL_REPO", os.path.dirname(HERE))
 STATE_DIR = os.environ.get("NODE_CONTROL_STATE", "/var/lib/node-control/state")
 REQ_DIR = os.environ.get("NODE_CONTROL_REQUESTS", "/var/lib/node-control/requests")
@@ -954,7 +957,7 @@ def check_prysm_address(wd, log, t):
 
 
 def track_proposals():
-    """Record the validator's block proposals (read-only). Never fails the watchdog."""
+    """Record the validator's block proposals and earnings (read-only). Never fails the watchdog."""
     if not validator_status()["enabled"]:
         return
     ctl_env = os.path.join(REPO, "control", ".env")
@@ -965,6 +968,11 @@ def track_proposals():
             print(f"proposals: {line}")
     except Exception as e:  # noqa: BLE001 - node busy/restarting: try again next minute
         print(f"proposals: skipped this run: {e}")
+    try:
+        for line in earnings.track(STATE_DIR, BEACON_URL, RPC_URL, keys):
+            print(f"earnings: {line}")
+    except Exception as e:  # noqa: BLE001 - node busy/restarting: try again next minute
+        print(f"earnings: skipped this run: {e}")
 
 
 def watchdog(t=None):

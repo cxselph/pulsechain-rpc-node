@@ -559,6 +559,60 @@ class AppTest(unittest.TestCase):
         self.assertIn("25,000,000", html); self.assertIn("no block at this slot", html)
         self.assertIn("101–109", html); self.assertIn("50%", html)
 
+    # --- earnings ----------------------------------------------------------------------
+    def write_earnings(self, **data):
+        with open(os.path.join(self.state, "earnings.json"), "w") as fh:
+            json.dump(dict({"updated": int(time.time())}, **data), fh)
+
+    def test_card_earnings_states(self):
+        self.login()
+        self.status = with_validator(status=3.0)
+        html = self.c.get("/", base_url=BASE).get_data(as_text=True)
+        self.assertIn("Earnings", html); self.assertIn("Not counted yet", html)
+        self.write_earnings(start_block=1000, next_block=1250, finalized_block=1999, caught_up=False)
+        self.status = with_validator(status=3.0)
+        self.assertIn("Counting past withdrawals: 25%", self.c.get("/", base_url=BASE).get_data(as_text=True))
+        self.status = with_validator(enabled=False)
+        self.assertNotIn("Earnings", self.c.get("/", base_url=BASE).get_data(as_text=True))
+
+    def test_card_shows_total_and_rates(self):
+        self.login()
+        g = 10**9
+        day = 86400
+        act = 1_764_900_000
+        as_of = act + 10 * day
+        # 10 days at 7,300 PLS/day; the last 7 days a little faster (7,400/day).
+        earned_7d_ago = 73_000 - 7 * 7_400
+        self.write_earnings(caught_up=True, activation_time=act, as_of=as_of, principal_gwei=str(32_000_000 * g),
+                            earned_gwei=str(73_000 * g), withdrawn_gwei=str(71_000 * g), withdrawal_count=34,
+                            withdrawals=[{"block": 5, "time": as_of - 3600, "gwei": str(2_050 * g)}],
+                            samples=[{"t": as_of - 7 * day, "earned_gwei": str(earned_7d_ago * g)},
+                                     {"t": as_of - 3 * 3600, "earned_gwei": str(72_900 * g)}])
+        self.write_proposals([self.proposed(3210, 25_000_000)])
+        self.status = with_validator(status=3.0)
+        e = self.status["validator"]["earnings"]
+        self.assertEqual(e["earned_wei"], 73_000 * 10**18)
+        self.assertEqual(e["per_day_wei"], 7_300 * 10**18)
+        self.assertAlmostEqual(e["apr"], 7_300 * 365 / 32_000_000 * 100)
+        self.assertEqual((e["recent_days"], e["recent_per_day_wei"]), (7, 7_400 * 10**18))
+        html = self.c.get("/", base_url=BASE).get_data(as_text=True)
+        self.assertIn("73,000.00 PLS", html); self.assertIn("plus 2.00 PLS in tips", html)
+        self.assertIn("71,000.00 PLS in 34 withdrawals", html); self.assertIn("last 2,050.00 PLS", html)
+        self.assertIn("7,300.00 PLS/day · 8.33% APR since activation", html)
+        self.assertIn("last 7 days: 7,400.00 PLS/day · 8.44%", html)
+
+    def test_card_rate_waits_for_a_day_of_samples(self):
+        self.login()
+        now = int(time.time())
+        self.write_earnings(caught_up=True, activation_time=now - 7200, as_of=now, principal_gwei=str(32_000_000 * 10**9),
+                            earned_gwei=str(600 * 10**9), withdrawn_gwei="0", withdrawal_count=0, withdrawals=[],
+                            samples=[{"t": now, "earned_gwei": str(600 * 10**9)}])
+        self.status = with_validator(status=3.0)
+        e = self.status["validator"]["earnings"]
+        self.assertIsNotNone(e["per_day_wei"]); self.assertIsNone(e["recent_per_day_wei"])
+        html = self.c.get("/", base_url=BASE).get_data(as_text=True)
+        self.assertIn("0 withdrawals", html); self.assertNotIn("last 1 day", html)
+
     def test_wrong_fee_recipient_is_red(self):
         self.login()
         self.write_proposals([self.proposed(3210, 25_000_000, ok=False)])
