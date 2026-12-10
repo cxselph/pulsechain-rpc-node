@@ -11,7 +11,7 @@
 <p class="msg running">Starting the requested action…</p>
 {% endif %}
 
-<div class="grid">
+<div class="grid overview">
   <section class="card">
     <h2>Sync</h2>
     {% if not el.up %}<p class="bad">go-pulse not answering</p>
@@ -92,9 +92,8 @@
     {% endif %}
     {% endif %}
   </section>
-</div>
 
-<section class="card">
+<section class="card span2" id="uptime">
   <h2>Uptime</h2>
   {% set r = s.get('readiness') %}
   {% if not r %}
@@ -116,6 +115,7 @@
   </dl>
   {% endif %}
 </section>
+</div>
 
 {% set v = s.get('validator') %}
 {% if v %}
