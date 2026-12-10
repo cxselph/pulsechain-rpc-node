@@ -484,6 +484,9 @@ class AppTest(unittest.TestCase):
         self.assertIn("99.90%", html); self.assertNotIn("goal", html)
         self.assertRegex(html, r'<dd class="bad">99\.20%'); self.assertIn("12 min down, 1 outage", html)
         self.assertIn("3.5 of 30 days recorded", html)
+        # What "ready" means sits behind the ⓘ instead of a paragraph under the card
+        self.assertRegex(html, r'<span class="info" tabindex="0"[^>]*data-tip="Ready = synced, go-pulse ≥ 25')
+        self.assertNotIn('<p class="hint">Ready =', html); self.assertIn('href="/grafana/d/pulse-validator-readiness"', html)
         # Past a week it's green, and it keeps counting past 30 (no cap).
         self.status = fake_status(readiness=dict(self.status["readiness"], clean_days=41.26, history_days=30.0))
         html = self.c.get("/fragment/status", base_url=BASE).get_data(as_text=True)
