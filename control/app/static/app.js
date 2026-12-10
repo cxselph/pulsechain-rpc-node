@@ -22,6 +22,23 @@
   schedule();
 })();
 
+// Circled "i" tips: a tap opens or closes one (iPhone Safari doesn't focus a span on tap), a tap
+// elsewhere or Escape closes it. Delegated, and the open one is remembered across the 15 s refresh.
+(function () {
+  let openTip = null;  // data-tip of the open one
+  function sync() {
+    document.querySelectorAll(".info").forEach((el) => el.classList.toggle("open", el.dataset.tip === openTip));
+  }
+  document.addEventListener("click", (ev) => {
+    const tip = ev.target.closest(".info");
+    openTip = tip && tip.dataset.tip !== openTip ? tip.dataset.tip : null;
+    sync();
+  });
+  document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && openTip) { openTip = null; sync(); } });
+  const box = document.getElementById("status");
+  if (box) new MutationObserver(() => { if (openTip) sync(); }).observe(box, { childList: true });
+})();
+
 // Wallet card: copy buttons, and "Add to MetaMask" when a wallet is injected.
 (function () {
   document.addEventListener("click", async (ev) => {

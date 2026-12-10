@@ -35,6 +35,13 @@ h2 { font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.04em; colo
 dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 0; }
 dt { color: var(--muted); }
 dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }  /* long addresses wrap on a phone */
+/* A circled "i" that shows its explanation on hover, or on tap/focus (phones have no hover) */
+.info { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 1.05em; height: 1.05em; margin-left: 4px; border: 1px solid var(--muted); border-radius: 50%; font-size: 0.75em; font-style: italic; font-weight: 600; line-height: 1; color: var(--muted); cursor: help; vertical-align: 0.1em; }
+.info:hover, .info:focus, .info.open { color: var(--fg); border-color: var(--fg); outline: none; }
+.info::after { content: attr(data-tip); position: absolute; z-index: 10; left: 0; top: calc(100% + 6px); width: min(22rem, 80vw); padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--fg); font: 400 0.85rem/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25); visibility: hidden; opacity: 0; transition: opacity 0.1s; }
+.info:hover::after, .info:focus::after, .info.open::after { visibility: visible; opacity: 1; }
+/* Phones: the tip spans the card's list instead of starting at the icon (would run off the screen) */
+@media (max-width: 600px) { dt { position: relative; } .info { position: static; } .info::after { left: 0; top: calc(100% + 6px); width: calc(100vw - 84px); } }
 .good { color: var(--good); } .bad { color: var(--bad); } .hint { color: var(--muted); font-size: 0.9rem; }
 .msg { padding: 10px 14px; border-radius: 10px; margin: 0 0 14px; }
 .msg.ok, .msg.running { background: var(--run-bg); } .msg.error { background: var(--red-bg); }
