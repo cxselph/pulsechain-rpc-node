@@ -487,6 +487,15 @@ class AppTest(unittest.TestCase):
         # What "ready" means sits behind the ⓘ instead of a paragraph under the card
         self.assertRegex(html, r'<span class="info" tabindex="0"[^>]*data-tip="Ready = synced, go-pulse ≥ 25')
         self.assertNotIn('<p class="hint">Ready =', html); self.assertIn('href="/grafana/d/pulse-validator-readiness"', html)
+        # It sits in the top grid next to Version (2 columns wide), so the Validator card is higher up.
+        grid = html.index('<div class="grid overview">')
+        depth, i = 0, grid
+        for m in re.finditer(r"<(/?)div\b", html[grid:]):
+            depth += -1 if m.group(1) else 1
+            if depth == 0:
+                i = grid + m.start()
+                break
+        self.assertLess(html.index('<section class="card span2" id="uptime">'), i)
         # Past a week it's green, and it keeps counting past 30 (no cap).
         self.status = fake_status(readiness=dict(self.status["readiness"], clean_days=41.26, history_days=30.0))
         html = self.c.get("/fragment/status", base_url=BASE).get_data(as_text=True)
