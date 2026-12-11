@@ -139,7 +139,7 @@
     <dt>Client</dt><dd>{% if v.running %}running since {{ v.started_at | ago | replace(' ago', '') }}{% else %}<span class="bad">stopped</span>{% endif %}</dd>
     <dt>Status</dt><dd class="{{ 'bad' if vm.status is not none and 4 <= vm.status <= 7 }}">{{ v.status_text or '—' }}</dd>
     <dt>Balance</dt><dd>{{ vm.balance | num if vm.balance is not none else '—' }} PLS</dd>
-    <dt>Last attestation</dt><dd class="{{ 'bad' if vm.lag_slots is not none and vm.lag_slots > 128 }}">{{ '%d slots ago' % vm.lag_slots if vm.lag_slots is not none else '—' }}</dd>
+    <dt>Last attestation</dt><dd class="{{ 'bad' if vm.lag_slots is not none and vm.lag_slots > 128 }}">{% if vm.lag_slots is none %}—{% elif vm.lag_slots < 1 %}this slot{% elif vm.lag_slots < 2 %}1 slot ago{% else %}{{ '%d slots ago' % vm.lag_slots }}{% endif %}</dd>
     <dt>Target votes (24 h)</dt><dd>{{ '%.1f%%' % (vm.target_24h * 100) if vm.target_24h is not none else '—' }}{% if vm.attested_24h %} · {{ vm.attested_24h | num }} attestations{% endif %}</dd>
     {% if vm.refusals %}<dt>Slashing protection</dt><dd class="bad">refused {{ vm.refusals | num }} signature(s): another copy of the keys may be running</dd>{% endif %}
     <dt>Fee recipient</dt><dd><code>{{ v.fee_recipient or 'not set' }}</code></dd>

@@ -105,7 +105,7 @@ READINESS_QUERIES = {
 VALIDATOR_QUERIES = {
     "status": "max(validator_statuses)",
     "balance": "sum(validator_balance)",
-    "lag_slots": "scalar(max(pulse_cl_head_slot)) - max(validator_last_attested_slot)",
+    "lag_slots": "clamp_min(scalar((floor((time() - max(pulse_cl_genesis_time_seconds)) / max(pulse_cl_seconds_per_slot)) or max(pulse_cl_head_slot))) - max(validator_last_attested_slot), 0)",
     "refusals": "(sum(validator_attestations_rejected_total) or vector(0)) + (sum(validator_proposals_rejected_total) or vector(0))",
     "target_24h": "avg(avg_over_time(validator_correctly_voted_target[24h]))",
     "attested_24h": "sum(increase(validator_successful_attestations[24h]))",

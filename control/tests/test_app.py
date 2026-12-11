@@ -383,6 +383,13 @@ class AppTest(unittest.TestCase):
                      "0x000000000000000000000000000000000000dEaD", "Stop the validator"):
             self.assertIn(text, html)
         self.assertNotIn("Start the validator", html)
+
+    def test_last_attestation_wording(self):
+        self.login()
+        for lag, text in ((0.0, "this slot"), (1.0, "1 slot ago"), (3.0, "3 slots ago")):
+            self.status = with_validator(status=3.0, lag_slots=lag)
+            html = self.c.get("/", base_url=BASE).get_data(as_text=True)
+            self.assertIn(text, html, lag)
         tok = self.csrf("/")
         html = self.c.post("/action/stop-validator", base_url=BASE, data={"csrf": tok}).get_data(as_text=True)
         self.assertIn('name="password"', html); self.assertIn("not an exit", html)
