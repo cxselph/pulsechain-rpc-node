@@ -363,7 +363,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "scalar(max(pulse_cl_head_slot)) - max(validator_last_attested_slot)",
+          "expr": "clamp_min(scalar((floor((time() - max(pulse_cl_genesis_time_seconds)) / max(pulse_cl_seconds_per_slot)) or max(pulse_cl_head_slot))) - max(validator_last_attested_slot), 0)",
           "refId": "A",
           "legendFormat": "",
           "instant": true,
@@ -762,7 +762,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(min(validator_next_proposal_slot) - scalar(max(pulse_cl_head_slot))) * 10 > 0",
+          "expr": "(min(validator_next_proposal_slot) - scalar((floor((time() - max(pulse_cl_genesis_time_seconds)) / max(pulse_cl_seconds_per_slot)) or max(pulse_cl_head_slot)))) * 10 > 0",
           "refId": "A",
           "legendFormat": "",
           "instant": true,
@@ -930,7 +930,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "scalar(max(pulse_cl_head_slot)) - validator_last_attested_slot",
+          "expr": "clamp_min(scalar((floor((time() - max(pulse_cl_genesis_time_seconds)) / max(pulse_cl_seconds_per_slot)) or max(pulse_cl_head_slot))) - validator_last_attested_slot, 0)",
           "refId": "A",
           "legendFormat": "slots behind"
         }

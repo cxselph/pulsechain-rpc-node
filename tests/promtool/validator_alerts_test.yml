@@ -40,7 +40,7 @@ tests:
       - {series: 'validator_last_attested_slot{job="validator", instance="127.0.0.1:8081", pubkey="0xaa"}', values: '860x60'}
       - {series: 'process_start_time_seconds{job="validator", instance="127.0.0.1:8081", pubkey="0xaa"}', values: '0x60'}
     promql_expr_test:
-      - {expr: 'count(((scalar(max(pulse_cl_head_slot)) - validator_last_attested_slot > 128) or (validator_statuses == 3 unless on(pubkey) validator_last_attested_slot and on() time() - max(process_start_time_seconds{job="validator"}) > 1800)) and on(pubkey) validator_statuses == 3 and on() max(pulse_validator_enabled) == 1)', eval_time: 40m, exp_samples: [{labels: '{}', value: 1}]}
+      - {expr: 'count(((scalar((floor((time() - max(pulse_cl_genesis_time_seconds)) / max(pulse_cl_seconds_per_slot)) or max(pulse_cl_head_slot))) - validator_last_attested_slot > 128) or (validator_statuses == 3 unless on(pubkey) validator_last_attested_slot and on() time() - max(process_start_time_seconds{job="validator"}) > 1800)) and on(pubkey) validator_statuses == 3 and on() max(pulse_validator_enabled) == 1)', eval_time: 40m, exp_samples: [{labels: '{}', value: 1}]}
 
   # Active, attested 40 slots ago -> fine.
   - interval: 1m
@@ -51,7 +51,37 @@ tests:
       - {series: 'validator_last_attested_slot{job="validator", instance="127.0.0.1:8081", pubkey="0xaa"}', values: '960x60'}
       - {series: 'process_start_time_seconds{job="validator", instance="127.0.0.1:8081", pubkey="0xaa"}', values: '0x60'}
     promql_expr_test:
-      - {expr: 'count(((scalar(max(pulse_cl_head_slot)) - validator_last_attested_slot > 128) or (validator_statuses == 3 unless on(pubkey) validator_last_attested_slot and on() time() - max(process_start_time_seconds{job="validator"}) > 1800)) and on(pubkey) validator_statuses == 3 and on() max(pulse_validator_enabled) == 1)', eval_time: 40m, exp_samples: []}
+      - {expr: 'count(((scalar((floor((time() - max(pulse_cl_genesis_time_seconds)) / max(pulse_cl_seconds_per_slot)) or max(pulse_cl_head_slot))) - validator_last_attested_slot > 128) or (validator_statuses == 3 unless on(pubkey) validator_last_attested_slot and on() time() - max(process_start_time_seconds{job="validator"}) > 1800)) and on(pubkey) validator_statuses == 3 and on() max(pulse_validator_enabled) == 1)', eval_time: 40m, exp_samples: []}
+
+  # Clock-based slot (genesis 0, 10 s slots -> slot 240 at 40 m). The beacon head
+  # stalled at slot 100 and the last attestation is slot 100 too: 140 behind the
+  # clock -> missed (comparing with the stalled head alone would hide it).
+  - interval: 1m
+    input_series:
+      - {series: 'pulse_validator_enabled{job="node", instance="127.0.0.1:9100"}', values: '1x60'}
+      - {series: 'pulse_cl_head_slot{job="node", instance="127.0.0.1:9100"}', values: '100x60'}
+      - {series: 'pulse_cl_genesis_time_seconds{job="node", instance="127.0.0.1:9100"}', values: '0x60'}
+      - {series: 'pulse_cl_seconds_per_slot{job="node", instance="127.0.0.1:9100"}', values: '10x60'}
+      - {series: 'validator_statuses{job="validator", instance="127.0.0.1:8081", pubkey="0xaa"}', values: '3x60'}
+      - {series: 'validator_last_attested_slot{job="validator", instance="127.0.0.1:8081", pubkey="0xaa"}', values: '100x60'}
+      - {series: 'process_start_time_seconds{job="validator", instance="127.0.0.1:8081", pubkey="0xaa"}', values: '0x60'}
+    promql_expr_test:
+      - {expr: 'count(((scalar((floor((time() - max(pulse_cl_genesis_time_seconds)) / max(pulse_cl_seconds_per_slot)) or max(pulse_cl_head_slot))) - validator_last_attested_slot > 128) or (validator_statuses == 3 unless on(pubkey) validator_last_attested_slot and on() time() - max(process_start_time_seconds{job="validator"}) > 1800)) and on(pubkey) validator_statuses == 3 and on() max(pulse_validator_enabled) == 1)', eval_time: 40m, exp_samples: [{labels: '{}', value: 1}]}
+
+  # Clock-based slot 240 at 40 m, last attestation 238 -> fine, even with an
+  # older head slot reported (the helper's 30 s lag).
+  - interval: 1m
+    input_series:
+      - {series: 'pulse_validator_enabled{job="node", instance="127.0.0.1:9100"}', values: '1x60'}
+      - {series: 'pulse_cl_head_slot{job="node", instance="127.0.0.1:9100"}', values: '235x60'}
+      - {series: 'pulse_cl_genesis_time_seconds{job="node", instance="127.0.0.1:9100"}', values: '0x60'}
+      - {series: 'pulse_cl_seconds_per_slot{job="node", instance="127.0.0.1:9100"}', values: '10x60'}
+      - {series: 'validator_statuses{job="validator", instance="127.0.0.1:8081", pubkey="0xaa"}', values: '3x60'}
+      - {series: 'validator_last_attested_slot{job="validator", instance="127.0.0.1:8081", pubkey="0xaa"}', values: '238x60'}
+      - {series: 'process_start_time_seconds{job="validator", instance="127.0.0.1:8081", pubkey="0xaa"}', values: '0x60'}
+    promql_expr_test:
+      - {expr: 'count(((scalar((floor((time() - max(pulse_cl_genesis_time_seconds)) / max(pulse_cl_seconds_per_slot)) or max(pulse_cl_head_slot))) - validator_last_attested_slot > 128) or (validator_statuses == 3 unless on(pubkey) validator_last_attested_slot and on() time() - max(process_start_time_seconds{job="validator"}) > 1800)) and on(pubkey) validator_statuses == 3 and on() max(pulse_validator_enabled) == 1)', eval_time: 40m, exp_samples: []}
+      - {expr: 'clamp_min(scalar((floor((time() - max(pulse_cl_genesis_time_seconds)) / max(pulse_cl_seconds_per_slot)) or max(pulse_cl_head_slot))) - max(validator_last_attested_slot), 0)', eval_time: 40m, exp_samples: [{labels: '{}', value: 2}]}
 
   # Active, client started 40 min ago and never attested -> missed; at 10 min (doppelganger) -> not yet.
   - interval: 1m
@@ -61,8 +91,8 @@ tests:
       - {series: 'validator_statuses{job="validator", instance="127.0.0.1:8081", pubkey="0xaa"}', values: '3x60'}
       - {series: 'process_start_time_seconds{job="validator", instance="127.0.0.1:8081", pubkey="0xaa"}', values: '0x60'}
     promql_expr_test:
-      - {expr: 'count(((scalar(max(pulse_cl_head_slot)) - validator_last_attested_slot > 128) or (validator_statuses == 3 unless on(pubkey) validator_last_attested_slot and on() time() - max(process_start_time_seconds{job="validator"}) > 1800)) and on(pubkey) validator_statuses == 3 and on() max(pulse_validator_enabled) == 1)', eval_time: 40m, exp_samples: [{labels: '{}', value: 1}]}
-      - {expr: 'count(((scalar(max(pulse_cl_head_slot)) - validator_last_attested_slot > 128) or (validator_statuses == 3 unless on(pubkey) validator_last_attested_slot and on() time() - max(process_start_time_seconds{job="validator"}) > 1800)) and on(pubkey) validator_statuses == 3 and on() max(pulse_validator_enabled) == 1)', eval_time: 10m, exp_samples: []}
+      - {expr: 'count(((scalar((floor((time() - max(pulse_cl_genesis_time_seconds)) / max(pulse_cl_seconds_per_slot)) or max(pulse_cl_head_slot))) - validator_last_attested_slot > 128) or (validator_statuses == 3 unless on(pubkey) validator_last_attested_slot and on() time() - max(process_start_time_seconds{job="validator"}) > 1800)) and on(pubkey) validator_statuses == 3 and on() max(pulse_validator_enabled) == 1)', eval_time: 40m, exp_samples: [{labels: '{}', value: 1}]}
+      - {expr: 'count(((scalar((floor((time() - max(pulse_cl_genesis_time_seconds)) / max(pulse_cl_seconds_per_slot)) or max(pulse_cl_head_slot))) - validator_last_attested_slot > 128) or (validator_statuses == 3 unless on(pubkey) validator_last_attested_slot and on() time() - max(process_start_time_seconds{job="validator"}) > 1800)) and on(pubkey) validator_statuses == 3 and on() max(pulse_validator_enabled) == 1)', eval_time: 10m, exp_samples: []}
 
   # Pending (waiting for activation), never attested -> nothing. Switched off -> nothing.
   - interval: 1m
@@ -74,7 +104,7 @@ tests:
       - {series: 'validator_statuses{job="validator", instance="127.0.0.1:8081", pubkey="0xbb"}', values: '3x60'}
       - {series: 'validator_last_attested_slot{job="validator", instance="127.0.0.1:8081", pubkey="0xbb"}', values: '100x60'}
     promql_expr_test:
-      - {expr: 'count(((scalar(max(pulse_cl_head_slot)) - validator_last_attested_slot > 128) or (validator_statuses == 3 unless on(pubkey) validator_last_attested_slot and on() time() - max(process_start_time_seconds{job="validator"}) > 1800)) and on(pubkey) validator_statuses == 3 and on() max(pulse_validator_enabled) == 1)', eval_time: 40m, exp_samples: [{labels: '{}', value: 1}]}
+      - {expr: 'count(((scalar((floor((time() - max(pulse_cl_genesis_time_seconds)) / max(pulse_cl_seconds_per_slot)) or max(pulse_cl_head_slot))) - validator_last_attested_slot > 128) or (validator_statuses == 3 unless on(pubkey) validator_last_attested_slot and on() time() - max(process_start_time_seconds{job="validator"}) > 1800)) and on(pubkey) validator_statuses == 3 and on() max(pulse_validator_enabled) == 1)', eval_time: 40m, exp_samples: [{labels: '{}', value: 1}]}
 
   # Switched off: a stale attestation raises nothing.
   - interval: 1m
@@ -85,7 +115,7 @@ tests:
       - {series: 'validator_last_attested_slot{job="validator", instance="127.0.0.1:8081", pubkey="0xaa"}', values: '100x60'}
       - {series: 'process_start_time_seconds{job="validator", instance="127.0.0.1:8081", pubkey="0xaa"}', values: '0x60'}
     promql_expr_test:
-      - {expr: 'count(((scalar(max(pulse_cl_head_slot)) - validator_last_attested_slot > 128) or (validator_statuses == 3 unless on(pubkey) validator_last_attested_slot and on() time() - max(process_start_time_seconds{job="validator"}) > 1800)) and on(pubkey) validator_statuses == 3 and on() max(pulse_validator_enabled) == 1)', eval_time: 40m, exp_samples: []}
+      - {expr: 'count(((scalar((floor((time() - max(pulse_cl_genesis_time_seconds)) / max(pulse_cl_seconds_per_slot)) or max(pulse_cl_head_slot))) - validator_last_attested_slot > 128) or (validator_statuses == 3 unless on(pubkey) validator_last_attested_slot and on() time() - max(process_start_time_seconds{job="validator"}) > 1800)) and on(pubkey) validator_statuses == 3 and on() max(pulse_validator_enabled) == 1)', eval_time: 40m, exp_samples: []}
 
   # Target wrong for 30+ min -> alert; with one correct vote -> none; too little data -> none.
   - interval: 1m

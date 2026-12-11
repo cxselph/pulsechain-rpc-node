@@ -239,12 +239,15 @@ state["rpc"] = {"eth_syncing": {"currentBlock": "0x1c9c3c", "highestBlock": "0x1
                 "net_peerCount": "0x2c", "eth_getBlockByNumber": {"timestamp": hex(int(time.time()) - 900)}}
 state["beacon"] = {"/eth/v1/node/syncing": {"head_slot": "2780000", "sync_distance": "0", "is_syncing": False,
                                             "is_optimistic": True, "el_offline": True},
-                   "/eth/v1/node/peer_count": {"connected": "14", "disconnected": "10"}}
+                   "/eth/v1/node/peer_count": {"connected": "14", "disconnected": "10"},
+                   "/eth/v1/beacon/genesis": {"genesis_time": "1683776400", "genesis_fork_version": "0x00000171"},
+                   "/eth/v1/config/spec": {"SECONDS_PER_SLOT": "10", "SLOTS_PER_EPOCH": "32"}}
 m = run(url, url)
 expect(m, pulse_el_up=1, pulse_el_syncing=1, pulse_el_current_block=1875004, pulse_el_highest_block=27822656,
        pulse_el_peers=44, pulse_el_sync_progress=1875004 + 16 + 32, pulse_el_snap_synced_accounts=16,
        pulse_cl_up=1, pulse_cl_syncing=0, pulse_cl_el_offline=1, pulse_cl_optimistic=1,
-       pulse_cl_head_slot=2780000, pulse_cl_sync_distance=0, pulse_cl_peers=14)
+       pulse_cl_head_slot=2780000, pulse_cl_sync_distance=0, pulse_cl_peers=14,
+       pulse_cl_genesis_time_seconds=1683776400, pulse_cl_seconds_per_slot=10)
 print("PASS: helper while syncing")
 
 synced_rpc = {"eth_syncing": False, "eth_blockNumber": "0x1a88b00", "net_peerCount": "0x32",

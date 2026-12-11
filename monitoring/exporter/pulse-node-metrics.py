@@ -133,6 +133,21 @@ def collect():
             put("pulse_cl_peers", "Beacon connected peers", num(peers.get("connected", 0)))
         except Exception as exc:  # noqa: BLE001
             print(f"beacon peer_count: {exc}", file=sys.stderr)
+        # The current slot by the clock, for "slots ago" figures. head_slot here
+        # can be up to ~45 s old by the time Prometheus reads it (this helper
+        # runs every 30 s), while the validator's own metrics are scraped
+        # directly, so head_slot minus the last attested slot went negative.
+        # Grafana and the control page compute the slot from these two at query
+        # time instead.
+        try:
+            genesis = beacon("/eth/v1/beacon/genesis")
+            spec = beacon("/eth/v1/config/spec")
+            put("pulse_cl_genesis_time_seconds", "Beacon chain genesis time (Unix seconds)",
+                num(genesis["genesis_time"]))
+            put("pulse_cl_seconds_per_slot", "Beacon chain slot length in seconds",
+                num(spec["SECONDS_PER_SLOT"]))
+        except Exception as exc:  # noqa: BLE001
+            print(f"beacon genesis/spec: {exc}", file=sys.stderr)
     except Exception as exc:  # noqa: BLE001
         put("pulse_cl_up", "1 if the Prysm beacon API answered", 0)
         print(f"beacon API: {exc}", file=sys.stderr)

@@ -17,6 +17,7 @@ import urllib.error
 import urllib.request
 import uuid
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import Flask, abort, jsonify, redirect, render_template, request, send_from_directory, session, url_for
 from werkzeug.middleware.proxy_fix import ProxyFix
@@ -84,6 +85,21 @@ CHAIN = {"name": "PulseChain", "chain_id": 369, "symbol": "PLS", "decimals": 18,
 # paths, so give it with /# at the end (https://scan.example.com/#), or the links open a blank page.
 EXPLORER = (os.environ.get("CONTROL_EXPLORER_URL") or CHAIN["explorer"]).rstrip("/")
 
+
+def _display_zone(name):
+    """CONTROL_TIMEZONE (an IANA name like America/New_York) -> zone for the times shown; blank or unknown = UTC."""
+    name = (name or "").strip()
+    if not name:
+        return timezone.utc
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError):
+        print(f"CONTROL_TIMEZONE={name!r} is not a known time zone; showing UTC", flush=True)
+        return timezone.utc
+
+
+ZONE = _display_zone(os.environ.get("CONTROL_TIMEZONE"))
+
 # Node uptime, from the Prometheus recording rules in monitoring/.
 READINESS_QUERIES = {
     "ready": "pulse:ready",
@@ -105,7 +121,7 @@ READINESS_QUERIES = {
 VALIDATOR_QUERIES = {
     "status": "max(validator_statuses)",
     "balance": "sum(validator_balance)",
-    "lag_slots": "scalar(max(pulse_cl_head_slot)) - max(validator_last_attested_slot)",
+    "lag_slots": "clamp_min(scalar((floor((time() - max(pulse_cl_genesis_time_seconds)) / max(pulse_cl_seconds_per_slot)) or max(pulse_cl_head_slot))) - max(validator_last_attested_slot), 0)",
     "refusals": "(sum(validator_attestations_rejected_total) or vector(0)) + (sum(validator_proposals_rejected_total) or vector(0))",
     "target_24h": "avg(avg_over_time(validator_correctly_voted_target[24h]))",
     "attested_24h": "sum(increase(validator_successful_attestations[24h]))",
@@ -181,6 +197,8 @@ def create_app(config=None):
     app.add_template_filter(fmt_day, "day")
     app.add_template_filter(fmt_pls, "pls")
     app.add_template_filter(fmt_time, "when")
+    app.add_template_filter(fmt_stamp, "stamp")
+    app.add_template_filter(fmt_clock, "clock")
     # Caddy on 127.0.0.1 is the only client; trust its one X-Forwarded-For hop.
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
@@ -1049,9 +1067,9 @@ def fmt_num(n):
 
 
 def fmt_day(epoch):
-    """Unix seconds -> YYYY-MM-DD (UTC), or "—"."""
+    """Unix seconds -> YYYY-MM-DD (in ZONE), or "—"."""
     try:
-        return datetime.fromtimestamp(float(epoch), timezone.utc).strftime("%Y-%m-%d")
+        return datetime.fromtimestamp(float(epoch), ZONE).strftime("%Y-%m-%d")
     except (TypeError, ValueError, OverflowError, OSError):
         return "—"
 
@@ -1071,11 +1089,38 @@ def fmt_pls(wei):
 
 
 def fmt_time(epoch):
-    """Unix seconds -> "2026-12-04 17:12 UTC", or "—"."""
+    """Unix seconds -> "2026-12-04 12:12 EST" (in ZONE), or "—"."""
     try:
-        return datetime.fromtimestamp(float(epoch), timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        return datetime.fromtimestamp(float(epoch), ZONE).strftime("%Y-%m-%d %H:%M %Z")
     except (TypeError, ValueError, OverflowError, OSError):
         return "—"
+
+
+def _parse_iso(iso):
+    """ISO time from the helper (UTC, maybe without an offset) -> aware datetime in ZONE, or None."""
+    try:
+        t = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=timezone.utc)
+    return t.astimezone(ZONE)
+
+
+def fmt_stamp(iso):
+    """ISO time -> "2026-12-04 12:12:05 EST"; unparseable text is shown as it is."""
+    if not iso:
+        return "—"
+    t = _parse_iso(iso)
+    return t.strftime("%Y-%m-%d %H:%M:%S %Z") if t else iso
+
+
+def fmt_clock(iso):
+    """ISO time -> "12:12:05 EST" (time of day only)."""
+    if not iso:
+        return "—"
+    t = _parse_iso(iso)
+    return t.strftime("%H:%M:%S %Z") if t else iso
 
 
 def fmt_ago(iso):

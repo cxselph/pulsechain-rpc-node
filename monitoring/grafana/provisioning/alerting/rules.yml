@@ -493,7 +493,7 @@ groups:
             datasourceUid: prometheus
             model:
               refId: A
-              expr: 'count(((scalar(max(pulse_cl_head_slot)) - validator_last_attested_slot > 128) or (validator_statuses == 3 unless on(pubkey) validator_last_attested_slot and on() time() - max(process_start_time_seconds{job="validator"}) > 1800)) and on(pubkey) validator_statuses == 3 and on() max(pulse_validator_enabled) == 1)'
+              expr: 'count(((scalar((floor((time() - max(pulse_cl_genesis_time_seconds)) / max(pulse_cl_seconds_per_slot)) or max(pulse_cl_head_slot))) - validator_last_attested_slot > 128) or (validator_statuses == 3 unless on(pubkey) validator_last_attested_slot and on() time() - max(process_start_time_seconds{job="validator"}) > 1800)) and on(pubkey) validator_statuses == 3 and on() max(pulse_validator_enabled) == 1)'
               instant: true
               range: false
           - refId: C

@@ -13,7 +13,7 @@
     <strong>{{ {'green': 'All clear', 'yellow': 'Attention', 'red': 'Problem'}[r.level] }}</strong>
     <span>{{ r.headline }}</span>
   </div>
-  <p class="hint">Generated {{ r.at[:19] | replace('T', ' ') }} UTC ({{ r.at | ago }}).
+  <p class="hint">Generated {{ r.at | stamp }} ({{ r.at | ago }}).
     {% for line in r.header %}<br>{{ line }}{% endfor %}</p>
   <p class="hint">A snapshot, not live: live views such as the UPS watch need an SSH login on the hypervisor.</p>
   {% endif %}
