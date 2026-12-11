@@ -534,6 +534,22 @@ assert m["pulse_uci_channels_held" + L(direction="down", type="scqam")] == 0
 assert m["pulse_uci_channel_locked" + L(direction="up", type="scqam", channel=4, frequency_mhz="22.8")] == 0
 print("PASS: a channel left out of a read is held 15 min with its last values, then dropped")
 
+# A spare slot reported at a locked channel's frequency (seen 2026-12-11: ch 2 and ch 19 both at 477 MHz,
+# ch 2 Not Locked, SNR 4.2) is a placeholder, not an unlocked channel; it is also dropped from the held rows.
+g = tempfile.mkdtemp()
+dup = dict(doc, ds_table=[row(1, 507), row(2, 483, "Not Locked", "9.0", "-4.2"), row(3, 483, unc=7)])
+m, r = run(pcap(inform(doc)), g, extra={"PULSE_UCI_TEST_NOW": str(t0)})
+m, r = run(pcap(inform(dup)), g, extra={"PULSE_UCI_TEST_NOW": str(t0 + 60)})
+assert not any(k.startswith("pulse_uci_channel_locked") and 'type="scqam",channel="2"' in k and 'direction="down"' in k for k in m), m
+assert m[ch3] == 1
+assert m["pulse_uci_channels_assigned" + L(direction="down", type="scqam")] == 2
+assert m["pulse_uci_channels_locked" + L(direction="down", type="scqam")] == 2
+assert m["pulse_uci_inform_rows" + L(direction="down", type="scqam", kind="placeholder")] == 1
+assert min(v for k, v in m.items() if k.startswith("pulse_uci_channel_snr_db") and 'direction="down"' in k) == 40.4
+# An unlocked channel with no locked twin still counts as unlocked (upstream 22.8 MHz here).
+assert m["pulse_uci_channel_locked" + L(direction="up", type="scqam", channel=4, frequency_mhz="22.8")] == 0
+print("PASS: an unlocked duplicate of a locked channel's frequency is treated as a placeholder")
+
 open(cap, "wb").write(b"")
 n = tempfile.mkdtemp()
 r = subprocess.run([sys.executable, helper], env=dict(os.environ, STATE_DIRECTORY=n), capture_output=True, text=True)
