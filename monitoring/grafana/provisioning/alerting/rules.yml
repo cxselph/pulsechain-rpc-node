@@ -677,7 +677,7 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: 'A downstream channel the cable modem (UCI) was given hasn''t locked for 15 minutes.'
-          description: 'Grafana: Cable modem dashboard (power and SNR per channel). Unassigned placeholder rows (0 MHz) are never counted.'
+          description: 'Grafana: Cable modem dashboard (power and SNR per channel). Unassigned placeholder rows (0 MHz, or a spare slot repeating a locked channel''s frequency) are never counted.'
       - uid: pulse-uci-upstream-power
         title: 'Cable modem: upstream power too high'
         condition: C

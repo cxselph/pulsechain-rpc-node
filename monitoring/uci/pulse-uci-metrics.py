@@ -320,6 +320,10 @@ def assigned(row):
     return True
 
 
+def is_locked(row):
+    return str(row.get("state", "")).strip() == "Locked"
+
+
 def merge_channels(state, doc, now):
     """The channels to report: every assigned row in this inform, plus rows seen within
     HOLD_SECONDS that this inform left out (or sent as a placeholder), with their last values.
@@ -330,12 +334,21 @@ def merge_channels(state, doc, now):
     raw, seen_now = {}, set()
     for table, direction, kind in TABLES:
         r = raw.setdefault((direction, kind), {"reported": 0, "placeholder": 0})
-        for row in doc.get(table) or []:
+        table_rows = doc.get(table) or []
+        locked_freqs = {num(row.get("freq")) for row in table_rows if assigned(row) and is_locked(row)}
+        for row in table_rows:
             r["reported"] += 1
+            key = f"{table}|{row.get('ch_id', '')}"
             if not assigned(row):
                 r["placeholder"] += 1
                 continue
-            key = f"{table}|{row.get('ch_id', '')}"
+            if not is_locked(row) and num(row.get("freq")) in locked_freqs:
+                # A second, unlocked row at a frequency another row has locked: after a
+                # re-registration (2026-12-11) the UCI filled its spare downstream slot with
+                # a working channel's frequency and power. Not a channel the modem lost.
+                r["placeholder"] += 1
+                known.pop(key, None)
+                continue
             known[key] = {"seen": now, "row": row}
             seen_now.add(key)
     rows = []
@@ -356,7 +369,7 @@ def channel_metrics(rows):
     for _table, direction, kind, row, held in rows:
         freq = num(row.get("freq"))
         lab = dict(direction=direction, type=kind, channel=row.get("ch_id", ""), frequency_mhz=f"{freq:g}")
-        locked = 1 if str(row.get("state", "")).strip() == "Locked" else 0
+        locked = 1 if is_locked(row) else 0
         key = (direction, kind)
         m["assigned"][key] = m["assigned"].get(key, 0) + 1
         m["locked_n"][key] = m["locked_n"].get(key, 0) + locked
