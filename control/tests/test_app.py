@@ -856,5 +856,28 @@ last drive check: 2026-11-06, 3 days ago
         self.assertEqual(control.health(s)[0], "red")
 
 
+class TimeZoneTests(unittest.TestCase):
+    def tearDown(self):
+        control.ZONE = control._display_zone(None)
+
+    def test_default_is_utc(self):
+        self.assertEqual(control._display_zone(""), control.timezone.utc)
+        self.assertEqual(control._display_zone("Not/AZone"), control.timezone.utc)
+        self.assertEqual(control.fmt_time(1765000000), "2025-12-06 05:46 UTC")
+
+    def test_eastern(self):
+        control.ZONE = control._display_zone("America/New_York")
+        self.assertEqual(control.fmt_time(1765000000), "2025-12-06 00:46 EST")
+        self.assertEqual(control.fmt_day(1765000000), "2025-12-06")
+        self.assertEqual(control.fmt_day(1764999000), "2025-12-06")
+        self.assertEqual(control.fmt_day(1764997000), "2025-12-05")  # 23:56 EST, still the 5th
+        self.assertEqual(control.fmt_time(1752000000), "2025-07-08 14:40 EDT")  # summer time
+        self.assertEqual(control.fmt_stamp("2025-12-06T05:46:40+00:00"), "2025-12-06 00:46:40 EST")
+        self.assertEqual(control.fmt_stamp("2025-12-06T05:46:40"), "2025-12-06 00:46:40 EST")
+        self.assertEqual(control.fmt_clock("2025-12-06T05:46:40Z"), "00:46:40 EST")
+        self.assertEqual(control.fmt_stamp("not a time"), "not a time")
+        self.assertEqual(control.fmt_stamp(None), "—")
+
+
 if __name__ == "__main__":
     unittest.main()

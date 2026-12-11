@@ -5,7 +5,7 @@
 <h1>Block proposals</h1>
 <p class="hint">Read-only. Every minute the watchdog asks this node's Prysm which slots the validator is due to propose,
   then reads each block once its slot has passed. Tips are the priority fees the transactions paid the fee recipient;
-  the base fee is burned. Times are UTC.</p>
+  the base fee is burned.</p>
 {% if p.note %}<p class="msg">{{ p.note }}</p>{% endif %}
 {% if p.bad_recipient %}<div class="banner red"><strong>Fee recipient mismatch</strong><span>{{ p.bad_recipient | length }} proposed block(s) paid an address other than the validator's fee recipient ({{ (v.fee_recipient or 'not set') }}).</span></div>{% endif %}
 
@@ -27,7 +27,7 @@
   {% if not done %}<p>None yet. A validator is picked at random to propose now and then, so it can take days or weeks.</p>
   {% else %}
   <div class="table-scroll"><table class="list">
-    <tr><th>Time (UTC)</th><th class="num">Slot</th><th class="num">Block</th><th class="num">Txs</th><th class="num">Gas used</th><th class="num">Tips (PLS)</th><th></th></tr>
+    <tr><th>Time</th><th class="num">Slot</th><th class="num">Block</th><th class="num">Txs</th><th class="num">Gas used</th><th class="num">Tips (PLS)</th><th></th></tr>
     {% for x in done %}
     <tr>
       <td>{{ x.time | when }}</td><td class="num">{{ x.slot | num }}</td>
