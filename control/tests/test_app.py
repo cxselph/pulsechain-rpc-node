@@ -621,6 +621,41 @@ class AppTest(unittest.TestCase):
         self.assertIn("7,300.00 PLS/day · 8.33% APR since activation", html)
         self.assertIn("last 7 days: 7,400.00 PLS/day · 8.44%", html)
 
+    def test_next_sweep_from_usual_gap(self):
+        gap = 28_200  # ~7 h 50 min
+        ws = [{"time": 1_000_000 + i * gap} for i in range(12)]
+        ws[5]["time"] += 600  # one late sweep doesn't move the median
+        last = ws[-1]["time"]
+        self.assertEqual(control.next_sweep(ws, last + 60), last + gap)
+        self.assertEqual(control.next_sweep(ws, last + gap + 900), last + gap)  # just overdue: due
+        self.assertEqual(control.next_sweep(ws, last + 3 * gap + 100), last + 4 * gap)  # long overdue: rolls on
+        self.assertIsNone(control.next_sweep(ws[:1], last))
+        self.assertIsNone(control.next_sweep([], last))
+
+    def test_until_text(self):
+        now = time.time()
+        self.assertEqual(control.fmt_until(now - 5, now), "due now")
+        self.assertTrue(control.fmt_until(now + 2 * 3600 + 4 * 60 + 30, now).endswith("in 2 h 4 min"))
+        self.assertTrue(control.fmt_until(now + 35 * 60 + 10, now).endswith("in 35 min"))
+        self.assertEqual(control.fmt_until(None, now), "—")
+
+    def test_card_next_sweep_info_tip_and_pair_layout(self):
+        self.login()
+        now = int(time.time())
+        g, gap = 10**9, 28_200
+        ws = [{"block": i, "time": now - 3600 - (5 - i) * gap, "gwei": str(2_350 * g)} for i in range(6)]
+        self.write_earnings(caught_up=True, activation_time=now - 10 * 86400, as_of=now, principal_gwei=str(32_000_000 * g),
+                            earned_gwei=str(73_000 * g), withdrawn_gwei=str(71_000 * g), withdrawal_count=6,
+                            withdrawals=ws, samples=[])
+        self.status = with_validator(status=3.0)
+        self.assertEqual(self.status["validator"]["earnings"]["next_sweep"], ws[-1]["time"] + gap)
+        html = self.c.get("/", base_url=BASE).get_data(as_text=True)
+        self.assertIn("<dt>Next sweep</dt>", html); self.assertRegex(html, r"in 6 h (49|50) min")
+        self.assertIn('data-tip="Rewards = balance minus the 32M principal', html)
+        self.assertNotIn('<p class="hint">Rewards =', html)  # the explanation lives in the tip now
+        self.assertIn('<div class="grid pair">', html)
+        self.assertLess(html.index('id="validator"'), html.index('</div>', html.index('<div class="grid pair">')))
+
     def test_card_rate_waits_for_a_day_of_samples(self):
         self.login()
         now = int(time.time())

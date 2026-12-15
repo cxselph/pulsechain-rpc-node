@@ -199,6 +199,7 @@ def create_app(config=None):
     app.add_template_filter(fmt_time, "when")
     app.add_template_filter(fmt_stamp, "stamp")
     app.add_template_filter(fmt_clock, "clock")
+    app.add_template_filter(fmt_until, "until")
     # Caddy on 127.0.0.1 is the only client; trust its one X-Forwarded-For hop.
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
@@ -618,6 +619,22 @@ def _rate(earned_gwei, seconds, principal_gwei):
     return earned_gwei * GWEI * 86400 // seconds, earned_gwei * 86400 * 365 / seconds / principal_gwei * 100
 
 
+def next_sweep(withdrawals, now):
+    """When the withdrawal sweep should next reach the validator: the last withdrawal plus the
+    usual gap (median of the last 10). None with fewer than two withdrawals. A sweep a little
+    overdue is shown as due (the scan only counts finalized blocks, ~10 min behind); one long
+    overdue rolls on by whole gaps."""
+    times = [w["time"] for w in withdrawals[-11:] if w.get("time")]
+    gaps = sorted(b - a for a, b in zip(times, times[1:]) if b > a)
+    if not gaps:
+        return None
+    gap = gaps[len(gaps) // 2]
+    at = times[-1] + gap
+    if now - at > 1800:
+        at += gap * (int((now - at) // gap) + 1)
+    return at
+
+
 def read_earnings():
     """Lifetime earnings and rates for the Validator card. {"exists": False} until there are any."""
     data = read_json(os.path.join(STATE_DIR, "earnings.json"), {}) or {}
@@ -638,6 +655,7 @@ def read_earnings():
     out.update(ready=True, earned_wei=earned * GWEI, withdrawn_wei=int(data.get("withdrawn_gwei") or 0) * GWEI,
                withdrawal_count=data.get("withdrawal_count") or 0, as_of=as_of, since=since,
                last_withdrawal=dict(withdrawals[-1], wei=int(withdrawals[-1]["gwei"]) * GWEI) if withdrawals else None)
+    out["next_sweep"] = next_sweep(withdrawals, now)
     out["per_day_wei"], out["apr"] = _rate(earned, as_of - since, principal)
     out["days"] = (as_of - since) / 86400
     out.update(recent_per_day_wei=None, recent_apr=None, recent_days=None)
@@ -1121,6 +1139,25 @@ def fmt_clock(iso):
         return "—"
     t = _parse_iso(iso)
     return t.strftime("%H:%M:%S %Z") if t else iso
+
+
+def fmt_until(epoch, now=None):
+    """Unix seconds in the near future -> "21:40 · in 2 h 4 min" (in ZONE; date added if not
+    today), or "due now" once it has passed."""
+    try:
+        epoch = float(epoch)
+        when = datetime.fromtimestamp(epoch, ZONE)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return "—"
+    now = time.time() if now is None else now
+    secs = int(epoch - now)
+    if secs <= 0:
+        return "due now"
+    today = datetime.fromtimestamp(now, ZONE).date()
+    clock = when.strftime("%H:%M") if when.date() == today else when.strftime("%m-%d %H:%M")
+    h, m = secs // 3600, (secs % 3600) // 60
+    left = f"{h} h {m} min" if h else (f"{m} min" if m else "under a minute")
+    return f"{clock} · in {left}"
 
 
 def fmt_ago(iso):

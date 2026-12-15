@@ -29,6 +29,8 @@ h2 { font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.04em; colo
 /* Overview grid: at most 3 columns, so Uptime (2 wide, next to Version) always fills its row */
 .grid.overview { grid-template-columns: repeat(auto-fit, minmax(max(280px, calc((100% - 28px) / 3)), 1fr)); }
 @media (min-width: 640px) { .grid .span2 { grid-column: span 2; } }
+/* Validator and Host side by side when there's room; each card keeps its own height */
+.grid.pair { grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); align-items: start; }
 .narrow { max-width: 460px; margin: 40px auto; }
 .banner { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; padding: 14px 16px; border-radius: 12px; margin-bottom: 14px; border: 1px solid var(--line); }
 .banner.green { background: var(--green-bg); } .banner.green strong { color: var(--good); }
