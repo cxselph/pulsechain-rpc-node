@@ -151,11 +151,12 @@
   <h3 class="sub">Earnings</h3>
   {% if ea.ready %}
   <dl>
-    <dt>Earned</dt><dd><strong>{{ ea.earned_wei | pls }} PLS</strong> since {{ ea.since | day }}{% if v.proposals and v.proposals.tips_wei %} · plus {{ v.proposals.tips_wei | pls }} PLS in tips{% endif %}</dd>
+    {% set tips = v.proposals.tips_wei if v.proposals else 0 %}
+    <dt>Earned</dt><dd><strong>{{ (ea.earned_wei + tips) | pls }} PLS</strong> since {{ ea.since | day }}{% if tips %} · {{ ea.earned_wei | pls }} rewards + {{ tips | pls }} tips{% endif %}</dd>
     <dt>Withdrawn</dt><dd>{{ ea.withdrawn_wei | pls }} PLS in {{ ea.withdrawal_count | num }} withdrawal{{ '' if ea.withdrawal_count == 1 else 's' }}{% if ea.last_withdrawal %} · last {{ ea.last_withdrawal.wei | pls }} PLS {{ ea.last_withdrawal.time | when }}{% endif %}</dd>
     {% if ea.per_day_wei is not none %}<dt>Rate</dt><dd>{{ ea.per_day_wei | pls }} PLS/day · {{ '%.2f%%' % ea.apr }} APR since activation{% if ea.recent_per_day_wei is not none %} · last {{ ea.recent_days }} day{{ '' if ea.recent_days == 1 else 's' }}: {{ ea.recent_per_day_wei | pls }} PLS/day · {{ '%.2f%%' % ea.recent_apr }}{% endif %}</dd>{% endif %}
   </dl>
-  <p class="hint">Balance minus the 32M principal plus every withdrawal, as of the last finalized block ({{ ea.as_of | when }}). APR is in PLS, not dollars, and leaves out tips.</p>
+  <p class="hint">Rewards = balance minus the 32M principal plus every withdrawal, as of the last finalized block ({{ ea.as_of | when }}). Tips go straight to the fee recipient. Rate and APR count rewards only, in PLS, not dollars.</p>
   {% elif ea.progress_pct is defined %}
   <p class="hint">Counting past withdrawals: {{ ea.progress_pct }}% of the blocks since activation read. This takes a few minutes, once.</p>
   {% else %}
@@ -168,7 +169,7 @@
   <h3 class="sub">Blocks proposed</h3>
   {% if pr.bad_recipient %}<p class="bad">{{ pr.bad_recipient | length }} proposed block(s) paid a different fee recipient. <a href="{{ url_for('validator_proposals') }}">See which</a></p>{% endif %}
   <dl>
-    <dt>Proposed</dt><dd>{{ pr.proposed | num }}{% if pr.missed %} · <span class="bad">{{ pr.missed | num }} missed</span>{% endif %}{% if pr.proposed %} · {{ pr.txs | num }} transactions · {{ pr.tips_wei | pls }} PLS in tips{% endif %}</dd>
+    <dt>Proposed</dt><dd>{{ pr.proposed | num }}{% if pr.missed %} · <span class="bad">{{ pr.missed | num }} missed</span>{% endif %}{% if pr.proposed %} · {{ pr.txs | num }} transactions{% endif %}</dd>
     {% if pr.upcoming %}<dt>Next</dt><dd>slot {{ pr.upcoming[0].slot | num }} · {{ pr.upcoming[0].time | when }}</dd>{% endif %}
     {% for x in (pr.proposals | rejectattr('status', 'equalto', 'scheduled') | list)[:3] %}
     <dt>{{ x.time | when }}</dt><dd>{% if x.status == 'proposed' %}<a href="{{ url_for('validator_block', number=x.block_number) }}">block {{ x.block_number | num }}</a> · {{ x.txs | num }} txs · {{ x.tips_wei | pls }} PLS{% else %}<span class="bad">missed</span> (slot {{ x.slot | num }}){% endif %}</dd>
