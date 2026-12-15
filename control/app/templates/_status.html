@@ -118,6 +118,8 @@
 </div>
 
 {% set v = s.get('validator') %}
+{% set hr = s.get('host') %}
+{% if v or hr %}<div class="grid pair">{% endif %}
 {% if v %}
 {% set vm = v.metrics or {} %}
 <section class="card" id="validator">
@@ -136,8 +138,7 @@
     {% elif v.status_text == 'Active' %}<span class="good">Attesting</span>
     {% elif v.status_text %}{{ v.status_text }}{% else %}Running{% endif %}</p>
   <dl>
-    <dt>Client</dt><dd>{% if v.running %}running since {{ v.started_at | ago | replace(' ago', '') }}{% else %}<span class="bad">stopped</span>{% endif %}</dd>
-    <dt>Status</dt><dd class="{{ 'bad' if vm.status is not none and 4 <= vm.status <= 7 }}">{{ v.status_text or '—' }}</dd>
+    <dt>Status</dt><dd><span class="{{ 'bad' if vm.status is not none and 4 <= vm.status <= 7 }}">{{ v.status_text or '—' }}</span> · {% if v.running %}client up {{ v.started_at | ago | replace(' ago', '') }}{% else %}<span class="bad">client stopped</span>{% endif %}</dd>
     <dt>Balance</dt><dd>{{ vm.balance | num if vm.balance is not none else '—' }} PLS</dd>
     <dt>Last attestation</dt><dd class="{{ 'bad' if vm.lag_slots is not none and vm.lag_slots > 128 }}">{% if vm.lag_slots is none %}—{% elif vm.lag_slots < 1 %}this slot{% elif vm.lag_slots < 2 %}1 slot ago{% else %}{{ '%d slots ago' % vm.lag_slots }}{% endif %}</dd>
     <dt>Target votes (24 h)</dt><dd>{{ '%.1f%%' % (vm.target_24h * 100) if vm.target_24h is not none else '—' }}{% if vm.attested_24h %} · {{ vm.attested_24h | num }} attestations{% endif %}</dd>
@@ -152,11 +153,11 @@
   {% if ea.ready %}
   <dl>
     {% set tips = v.proposals.tips_wei if v.proposals else 0 %}
-    <dt>Earned</dt><dd><strong>{{ (ea.earned_wei + tips) | pls }} PLS</strong> since {{ ea.since | day }}{% if tips %} · {{ ea.earned_wei | pls }} rewards + {{ tips | pls }} tips{% endif %}</dd>
+    <dt>Earned <span class="info" tabindex="0" role="button" aria-label="How earnings are counted: Rewards = balance minus the 32M principal plus every withdrawal, as of the last finalized block ({{ ea.as_of | when }}). Tips go straight to the fee recipient. Rate and APR count rewards only, in PLS, not dollars. Next sweep: the last withdrawal plus the usual gap between them." data-tip="Rewards = balance minus the 32M principal plus every withdrawal, as of the last finalized block ({{ ea.as_of | when }}). Tips go straight to the fee recipient. Rate and APR count rewards only, in PLS, not dollars. Next sweep: the last withdrawal plus the usual gap between them.">i</span></dt><dd><strong>{{ (ea.earned_wei + tips) | pls }} PLS</strong> since {{ ea.since | day }}{% if tips %} · {{ ea.earned_wei | pls }} rewards + {{ tips | pls }} tips{% endif %}</dd>
     <dt>Withdrawn</dt><dd>{{ ea.withdrawn_wei | pls }} PLS in {{ ea.withdrawal_count | num }} withdrawal{{ '' if ea.withdrawal_count == 1 else 's' }}{% if ea.last_withdrawal %} · last {{ ea.last_withdrawal.wei | pls }} PLS {{ ea.last_withdrawal.time | when }}{% endif %}</dd>
+    {% if ea.next_sweep %}<dt>Next sweep</dt><dd>{{ ea.next_sweep | until }}</dd>{% endif %}
     {% if ea.per_day_wei is not none %}<dt>Rate</dt><dd>{{ ea.per_day_wei | pls }} PLS/day · {{ '%.2f%%' % ea.apr }} APR since activation{% if ea.recent_per_day_wei is not none %} · last {{ ea.recent_days }} day{{ '' if ea.recent_days == 1 else 's' }}: {{ ea.recent_per_day_wei | pls }} PLS/day · {{ '%.2f%%' % ea.recent_apr }}{% endif %}</dd>{% endif %}
   </dl>
-  <p class="hint">Rewards = balance minus the 32M principal plus every withdrawal, as of the last finalized block ({{ ea.as_of | when }}). Tips go straight to the fee recipient. Rate and APR count rewards only, in PLS, not dollars.</p>
   {% elif ea.progress_pct is defined %}
   <p class="hint">Counting past withdrawals: {{ ea.progress_pct }}% of the blocks since activation read. This takes a few minutes, once.</p>
   {% else %}
@@ -177,7 +178,6 @@
   </dl>
   {% if not pr.proposals and not pr.upcoming %}<p class="hint">{{ pr.note or "None yet. Each validator is picked at random to propose now and then, so it can take days or weeks." if pr.exists else "Not checked yet: the watchdog looks every minute once VALIDATOR_PUBKEYS is set in control/.env." }}</p>{% endif %}
   {% if pr.stale %}<p class="hint warn">Last checked {{ pr.updated | when }}: the watchdog may not be running.</p>{% endif %}
-  <p class="hint"><a href="{{ url_for('validator_proposals') }}">All proposals</a> · <a href="{{ url_for('console') }}">Watch the validator's log</a></p>
   {% endif %}
   <div class="actions">
     {% set vname = 'stop-validator' if v.running else 'start-validator' %}
@@ -187,17 +187,12 @@
     </form>
   </div>
   {% if s.stopped %}<p class="hint">Start the node first.</p>{% endif %}
-  <div class="actions" id="validator-checks">
-    <a class="button" href="{{ url_for('validator_check', mode='deposits') }}">Check deposits</a>
-    <a class="button" href="{{ url_for('validator_check', mode='status') }}">Check status &amp; withdrawal</a>
-  </div>
+  <p class="hint" id="validator-checks"><a href="{{ url_for('validator_check', mode='deposits') }}">Check deposits</a> · <a href="{{ url_for('validator_check', mode='status') }}">Check status &amp; withdrawal</a>{% if v.proposals %} · <a href="{{ url_for('validator_proposals') }}">All proposals</a>{% endif %} · <a href="{{ url_for('console') }}">Log</a> · <a href="/grafana/d/pulse-validator" target="grafana" rel="noopener">Grafana</a></p>
   {% if not CHECK_PUBKEYS %}<p class="hint">Add <code>VALIDATOR_PUBKEYS=0x…</code> to <code>control/.env</code> so these check your key without pasting it.</p>{% endif %}
-  <p class="hint"><a href="/grafana/d/pulse-validator" target="grafana" rel="noopener">Details in Grafana</a></p>
   {% endif %}
 </section>
 {% endif %}
 
-{% set hr = s.get('host') %}
 {% if hr %}
 <section class="card" id="host">
   <h2>Host (hypervisor)</h2>
@@ -214,6 +209,7 @@
   <p><a href="{{ url_for('host') }}">Full report</a> <span class="hint">· read-only; sent by the hypervisor every 15 min</span></p>
 </section>
 {% endif %}
+{% if v or hr %}</div>{% endif %}
 
 <section class="card">
   <h2>Actions</h2>
