@@ -615,7 +615,8 @@ class AppTest(unittest.TestCase):
         self.assertAlmostEqual(e["apr"], 7_300 * 365 / 32_000_000 * 100)
         self.assertEqual((e["recent_days"], e["recent_per_day_wei"]), (7, 7_400 * 10**18))
         html = self.c.get("/", base_url=BASE).get_data(as_text=True)
-        self.assertIn("73,000.00 PLS", html); self.assertIn("plus 2.00 PLS in tips", html)
+        self.assertIn("73,002.00 PLS</strong>", html); self.assertIn("73,000.00 rewards + 2.00 tips", html)
+        self.assertNotIn("PLS in tips", html)  # the Proposed line no longer repeats the total
         self.assertIn("71,000.00 PLS in 34 withdrawals", html); self.assertIn("last 2,050.00 PLS", html)
         self.assertIn("7,300.00 PLS/day · 8.33% APR since activation", html)
         self.assertIn("last 7 days: 7,400.00 PLS/day · 8.44%", html)
