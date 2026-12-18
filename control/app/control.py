@@ -368,7 +368,11 @@ def create_app(config=None):
 
     @app.get("/validator/proposals")
     def validator_proposals():
-        return render_template("proposals.html", p=read_proposals(), v=collect_status().get("validator") or {})
+        return render_template("proposals.html", **proposals_context())
+
+    @app.get("/fragment/proposals")
+    def fragment_proposals():
+        return render_template("_proposals.html", **proposals_context())
 
     @app.get("/validator/block/<int:number>")
     def validator_block(number):
@@ -684,6 +688,12 @@ def mev_check(s):
 
 # --- block proposals -----------------------------------------------------------
 # node-control's watchdog writes STATE_DIR/proposals.json (control/proposals.py).
+
+def proposals_context():
+    """The Block proposals page and its 15 s refresh (/fragment/proposals) render the same data."""
+    s = collect_status()
+    return {"p": read_proposals(), "v": s.get("validator") or {}, "now": s.get("now")}
+
 
 def read_proposals():
     """The proposal record, newest first, with totals. Empty when there is none yet."""
