@@ -171,7 +171,7 @@ run_compose_config() {
       -u BEACON_HTTP_PORT -u BEACON_GRPC_PORT \
       -u BEACON_HTTP_HOST -u BEACON_GRPC_HOST -u GETH_CACHE \
       -u GETH_P2P_PORT -u BEACON_P2P_TCP_PORT -u BEACON_P2P_UDP_PORT \
-      -u BEACON_P2P_HOST_DNS -u BEACON_P2P_HOST_IP \
+      -u BEACON_P2P_HOST_DNS -u BEACON_P2P_HOST_IP -u BEACON_MEV_RELAY \
       -u GETH_IMAGE -u BEACON_IMAGE -u HTTP_CORS_DOMAINS -u HTTP_VHOSTS -u WS_ORIGINS \
       docker compose --env-file /dev/null -f "$COMPOSE" config 2>&1
   )" || {

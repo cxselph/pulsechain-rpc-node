@@ -1,0 +1,48 @@
+# pulsechain-rpc-node — optional MEV-Boost sidecar (OFF by default)
+# Separate Compose project. Nothing here runs until ./mev/mev.sh on, which also
+# points the beacon at it and turns on the validator's builder registration.
+# ./mev/mev.sh off undoes all three. See "Optional: MEV-Boost" in README.md.
+#
+# Image: Vouch's PulseChain build of flashbots/PBS-Foundation mev-boost v1.12
+# (github.com/Vouchrun/mev-boost, branch "pulse"). Upstream can't count 10 s
+# slots; the fork adds -pulsechain (fork version 0x00000369, genesis 1683785555,
+# 10 s slots), a Capella default for a missing Eth-Consensus-Version header and a
+# relay keep-alive. Pinned by the commit tag the fork's CI pushes (pulse-<sha>)
+# and the digest. Change it only through a reviewed PR, together with
+# MEV_BOOST_IMAGE_PINNED in mev/lib.sh, after reading the fork's diff.
+#
+# Listens on 127.0.0.1 only: 18550 (builder API for the beacon), 18551 (metrics).
+# Talks outbound HTTPS to the relay. No ports to open.
+#
+# Interpolated from the repo's .env (mev.sh runs Compose with the repo root as
+# project directory):
+#   MEV_BOOST_RELAY    relay URL including its BLS public key (default: Vouch)
+#   MEV_BOOST_MIN_BID  smallest bid to take, in PLS (default 2000); below it the
+#                      beacon builds the block locally as today
+
+name: pulse-mev
+
+services:
+  mev-boost:
+    image: ghcr.io/vouchrun/mev-boost:pulse-1a269f2@sha256:3296b0fe61e57adda19c8b32d0005012f3a81046651509396120cd714e2ff526
+    container_name: pulse-mev-boost
+    network_mode: host
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    command:
+      - -pulsechain
+      - -addr=127.0.0.1:18550
+      - -metrics
+      - -metrics-addr=127.0.0.1:18551
+      - -relay-check
+      # The relay is a WAN hop away; the 950 ms default times out on a cold TLS connection.
+      - -request-timeout-getheader=3000
+      - -min-bid=${MEV_BOOST_MIN_BID:-2000}
+      # Relay key checked 2026-12-18 against Vouch's docs (docs/mev_stack/mev_relay.md)
+      # and the fork's ops/docker-compose.yml. A wrong key fails safe: every bid's
+      # signature is checked against it and a mismatch is dropped.
+      - -relay=${MEV_BOOST_RELAY:-https://0xa6b974cbc17ce9c37b5f9796e167455d22882f2ca662c19379b0b9c476b1fbe745c19006444b653f9fb8409ffda9a450@boost-relay.vouch.run}

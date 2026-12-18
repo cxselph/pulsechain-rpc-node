@@ -40,6 +40,14 @@ echo "Recreating containers whose image or settings changed (the rest keep runni
 echo "Client upgrades are usually compatible, but a rare release can stall sync."
 run_compose up -d --remove-orphans
 
+# MEV-Boost sidecar (mev/): only when switched on with ./mev/mev.sh on.
+# Recreated only if its pinned image or settings changed.
+if [[ "${MEV_BOOST_ENABLED:-0}" == "1" ]]; then
+  echo "MEV-Boost is on: updating its sidecar..."
+  run_compose -f "${SCRIPT_DIR}/mev/docker-compose.yml" --project-directory "${SCRIPT_DIR}" pull -q
+  run_compose -f "${SCRIPT_DIR}/mev/docker-compose.yml" --project-directory "${SCRIPT_DIR}" up -d
+fi
+
 echo "Update complete."
 echo "Follow logs with: ./logs.sh"
 echo "Check sync with:  ./status.sh"

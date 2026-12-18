@@ -53,6 +53,35 @@ check() {
   fi
 }
 
+# MEV-Boost (mev/): Vouch's fork has no releases; its CI pushes pulse-<sha> for
+# every commit on the "pulse" branch. Report when that branch moves past our pin.
+check_mev_boost() {
+  local pinned head
+  pinned="$(sed -n 's/^MEV_BOOST_IMAGE_PINNED=".*:pulse-\([0-9a-f]\{7\}\)@.*/\1/p' "${ROOT}/mev/lib.sh")"
+  if ! head="$(python3 - <<'PY'
+import json, urllib.request
+req = urllib.request.Request("https://api.github.com/repos/Vouchrun/mev-boost/branches/pulse",
+                             headers={"Accept": "application/vnd.github+json"})
+with urllib.request.urlopen(req, timeout=20) as r:
+    c = json.load(r)["commit"]
+print(c["sha"][:7], c["commit"]["committer"]["date"][:10])
+PY
+)"; then
+    echo "ERROR: could not read Vouchrun/mev-boost branch pulse" >&2
+    STATUS=2
+    return
+  fi
+  read -r sha date <<< "${head}"
+  if [[ "${sha}" == "${pinned}" ]]; then
+    echo "OK: mev-boost pinned to pulse-${pinned}, the head of Vouchrun/mev-boost pulse (${date})"
+  else
+    echo "UPDATE: mev-boost: Vouchrun/mev-boost pulse is at ${sha} (${date}); we pin pulse-${pinned}."
+    echo "        Read the diff (github.com/Vouchrun/mev-boost/compare/${pinned}...${sha}), then bump mev/docker-compose.yml and mev/lib.sh in a PR."
+    [[ "${STATUS}" -eq 0 ]] && STATUS=1
+  fi
+}
+
 check go-pulse pulsechaincom/go-pulse "${GETH_IMAGE_PINNED}"
 check prysm-pulse pulsechaincom/prysm-pulse "${BEACON_IMAGE_PINNED}"
+check_mev_boost
 exit "${STATUS}"

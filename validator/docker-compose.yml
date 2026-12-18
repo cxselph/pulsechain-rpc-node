@@ -41,5 +41,11 @@ services:
       # Waits 2-3 epochs on every start to make sure these keys aren't signing elsewhere.
       - --enable-doppelganger
       - --graffiti=${VALIDATOR_GRAFFITI:-}
+      # MEV-Boost (mev/): register with the relay through the beacon. Off by default;
+      # ./mev/mev.sh on|off sets VALIDATOR_ENABLE_BUILDER in validator/.env.
+      - --enable-builder=${VALIDATOR_ENABLE_BUILDER:-false}
+      # Gas limit asked of builders. prysm-pulse defaults to 30M, which would pull
+      # PulseChain's 45M limit down with every builder block we propose.
+      - --suggested-gas-limit=${VALIDATOR_GAS_LIMIT:-45000000}
       - --monitoring-host=127.0.0.1
       - --monitoring-port=${VALIDATOR_METRICS_PORT:-8081}
