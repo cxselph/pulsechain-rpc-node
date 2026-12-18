@@ -52,6 +52,7 @@ REMOTE = "origin"
 CONTAINERS = [
     "pulse-geth", "pulse-beacon", "pulse-caddy", "pulse-control",
     "pulse-grafana", "pulse-prometheus", "pulse-node-exporter", "pulse-validator",
+    "pulse-mev-boost",
 ]
 MAX_REQUEST_BYTES = 4096
 KEEP_LOGS = 30
@@ -172,7 +173,8 @@ def classify(paths):
     areas = {"node": False, "monitoring": False, "proxy": False, "control": False, "tailscale": False}
     manual = []
     for p in paths:
-        if p in ("docker-compose.yml", "common.sh"):
+        # mev/: update.sh updates the sidecar (only while it's switched on).
+        if p in ("docker-compose.yml", "common.sh", "mev/docker-compose.yml", "mev/lib.sh"):
             areas["node"] = True
         elif p.startswith(("monitoring/exporter/", "monitoring/uci/pulse-uci-metrics.")) or p == "monitoring/install.sh":
             manual.append("./monitoring/install.sh")
@@ -342,6 +344,36 @@ def validator_status():
     return info
 
 
+MEV_STATUS_URL = os.environ.get("NODE_CONTROL_MEV_URL", "http://127.0.0.1:18550/eth/v1/builder/status")
+MEV_DEFAULT_RELAY = "boost-relay.vouch.run"
+
+
+def mev_relay_ok():
+    """True when the MEV-Boost sidecar answers its status call (it checks the relay too)."""
+    try:
+        with urllib.request.urlopen(MEV_STATUS_URL, timeout=5) as resp:
+            return 200 <= resp.status < 300
+    except OSError:
+        return False
+
+
+def mev_status(containers):
+    """MEV-Boost (mev/): switched on in .env? Sidecar up, relay reachable, beacon using it?"""
+    env = os.path.join(REPO, ".env")
+    relay = env_value(env, "MEV_BOOST_RELAY")
+    info = {"enabled": env_value(env, "MEV_BOOST_ENABLED") == "1",
+            "relay": relay.rsplit("@", 1)[-1] if relay else MEV_DEFAULT_RELAY,
+            "min_bid": env_value(env, "MEV_BOOST_MIN_BID") or "2000",
+            "running": bool((containers.get("pulse-mev-boost") or {}).get("running")),
+            "beacon_uses": False, "relay_ok": None}
+    if info["running"]:
+        info["relay_ok"] = mev_relay_ok()
+    rc, out = run(["docker", "inspect", "-f", "{{range .Args}}{{println .}}{{end}}", "pulse-beacon"], timeout=30)
+    if rc == 0:
+        info["beacon_uses"] = any(a.startswith("--http-mev-relay=http") for a in out.splitlines())
+    return info
+
+
 def system_status():
     info = {"reboot_required": os.path.exists("/var/run/reboot-required")}
     rc, out = run(["apt-get", "-s", "-o", "Debug::NoLocking=1", "upgrade"], timeout=60)
@@ -358,12 +390,14 @@ def system_status():
 
 
 def refresh(fetch=True):
+    containers = container_status()
     status = {
         "generated_at": now(),
         "repo": repo_status(fetch),
-        "containers": container_status(),
+        "containers": containers,
         "system": system_status(),
         "validator": validator_status(),
+        "mev": mev_status(containers),
     }
     write_json(state("status.json"), status)
     return status

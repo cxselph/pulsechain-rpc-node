@@ -144,6 +144,12 @@
     <dt>Target votes (24 h)</dt><dd>{{ '%.1f%%' % (vm.target_24h * 100) if vm.target_24h is not none else '—' }}{% if vm.attested_24h %} · {{ vm.attested_24h | num }} attestations{% endif %}</dd>
     {% if vm.refusals %}<dt>Slashing protection</dt><dd class="bad">refused {{ vm.refusals | num }} signature(s): another copy of the keys may be running</dd>{% endif %}
     <dt>Fee recipient</dt><dd><code>{{ v.fee_recipient or 'not set' }}</code></dd>
+    {% set mv = v.mev %}
+    {% if mv %}<dt>MEV-Boost</dt><dd>{% if not mv.enabled %}off <span class="hint">(blocks built here)</span>{% if mv.running %} · <span class="warn">sidecar still running</span>{% endif %}
+      {% elif not mv.running %}<span class="bad">on, but the sidecar isn't running</span> <span class="hint">(blocks built here)</span>
+      {% elif not mv.relay_ok %}<span class="warn">on, relay not reachable</span> <span class="hint">(blocks built here)</span>
+      {% elif not mv.beacon_uses %}<span class="warn">on, but Prysm isn't using it yet</span> <span class="hint">(sudo ./mev/mev.sh on)</span>
+      {% else %}<span class="good">on</span> · {{ mv.relay }} · min bid {{ mv.min_bid }} PLS{% endif %}</dd>{% endif %}
   </dl>
   {% if v.state == 'doppelganger' %}<p class="hint">After every start it waits 2-3 epochs (about 10-16 minutes) to make sure these keys aren't signing anywhere else. Missing those attestations is expected.</p>{% endif %}
   {% if not v.has_metrics %}<p class="hint">Numbers come from the monitoring stack once it scrapes the validator.</p>{% endif %}
@@ -153,7 +159,7 @@
   {% if ea.ready %}
   <dl>
     {% set tips = v.proposals.tips_wei if v.proposals else 0 %}
-    <dt>Earned <span class="info" tabindex="0" role="button" aria-label="How earnings are counted: Rewards = balance minus the 32M principal plus every withdrawal, as of the last finalized block ({{ ea.as_of | when }}). Tips go straight to the fee recipient. Rate and APR count rewards only, in PLS, not dollars. Next sweep: the last withdrawal plus the usual gap between them." data-tip="Rewards = balance minus the 32M principal plus every withdrawal, as of the last finalized block ({{ ea.as_of | when }}). Tips go straight to the fee recipient. Rate and APR count rewards only, in PLS, not dollars. Next sweep: the last withdrawal plus the usual gap between them.">i</span></dt><dd><strong>{{ (ea.earned_wei + tips) | pls }} PLS</strong> since {{ ea.since | day }}{% if tips %} · {{ ea.earned_wei | pls }} rewards + {{ tips | pls }} tips{% endif %}</dd>
+    <dt>Earned <span class="info" tabindex="0" role="button" aria-label="How earnings are counted: Rewards = balance minus the 32M principal plus every withdrawal, as of the last finalized block ({{ ea.as_of | when }}). Tips (or a builder's payment, with MEV-Boost) go straight to the fee recipient. Rate and APR count rewards only, in PLS, not dollars. Next sweep: the last withdrawal plus the usual gap between them." data-tip="Rewards = balance minus the 32M principal plus every withdrawal, as of the last finalized block ({{ ea.as_of | when }}). Tips (or a builder's payment, with MEV-Boost) go straight to the fee recipient. Rate and APR count rewards only, in PLS, not dollars. Next sweep: the last withdrawal plus the usual gap between them.">i</span></dt><dd><strong>{{ (ea.earned_wei + tips) | pls }} PLS</strong> since {{ ea.since | day }}{% if tips %} · {{ ea.earned_wei | pls }} rewards + {{ tips | pls }} tips{% endif %}</dd>
     <dt>Withdrawn</dt><dd>{{ ea.withdrawn_wei | pls }} PLS in {{ ea.withdrawal_count | num }} withdrawal{{ '' if ea.withdrawal_count == 1 else 's' }}{% if ea.last_withdrawal %} · last {{ ea.last_withdrawal.wei | pls }} PLS {{ ea.last_withdrawal.time | when }}{% endif %}</dd>
     {% if ea.next_sweep %}<dt>Next sweep</dt><dd>{{ ea.next_sweep | until }}</dd>{% endif %}
     {% if ea.per_day_wei is not none %}<dt>Rate</dt><dd>{{ ea.per_day_wei | pls }} PLS/day · {{ '%.2f%%' % ea.apr }} APR since activation{% if ea.recent_per_day_wei is not none %} · last {{ ea.recent_days }} day{{ '' if ea.recent_days == 1 else 's' }}: {{ ea.recent_per_day_wei | pls }} PLS/day · {{ '%.2f%%' % ea.recent_apr }}{% endif %}</dd>{% endif %}
@@ -173,7 +179,7 @@
     <dt>Proposed</dt><dd>{{ pr.proposed | num }}{% if pr.missed %} · <span class="bad">{{ pr.missed | num }} missed</span>{% endif %}{% if pr.proposed %} · {{ pr.txs | num }} transactions{% endif %}</dd>
     {% if pr.upcoming %}<dt>Next</dt><dd>slot {{ pr.upcoming[0].slot | num }} · {{ pr.upcoming[0].time | when }}</dd>{% endif %}
     {% for x in (pr.proposals | rejectattr('status', 'equalto', 'scheduled') | list)[:3] %}
-    <dt>{{ x.time | when }}</dt><dd>{% if x.status == 'proposed' %}<a href="{{ url_for('validator_block', number=x.block_number) }}">block {{ x.block_number | num }}</a> · {{ x.txs | num }} txs · {{ x.tips_wei | pls }} PLS{% else %}<span class="bad">missed</span> (slot {{ x.slot | num }}){% endif %}</dd>
+    <dt>{{ x.time | when }}</dt><dd>{% if x.status == 'proposed' %}<a href="{{ url_for('validator_block', number=x.block_number) }}">block {{ x.block_number | num }}</a> · {{ x.txs | num }} txs · {{ x.tips_wei | pls }} PLS{% if x.builder %} <span class="hint">builder</span>{% endif %}{% else %}<span class="bad">missed</span> (slot {{ x.slot | num }}){% endif %}</dd>
     {% endfor %}
   </dl>
   {% if not pr.proposals and not pr.upcoming %}<p class="hint">{{ pr.note or "None yet. Each validator is picked at random to propose now and then, so it can take days or weeks." if pr.exists else "Not checked yet: the watchdog looks every minute once VALIDATOR_PUBKEYS is set in control/.env." }}</p>{% endif %}

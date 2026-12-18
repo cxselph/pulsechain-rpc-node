@@ -111,6 +111,10 @@ grep -qx 'OTHER=1' "${MEV_ROOT_ENV}" && [[ "$(grep -c MEV_BOOST_ENABLED "${MEV_R
 mev_set "${MEV_ROOT_ENV}" BEACON_MEV_RELAY ""
 [[ "$(mev_env_value "${MEV_ROOT_ENV}" BEACON_MEV_RELAY)" == "" && -z "${BEACON_MEV_RELAY}" ]] \
   && pass "switching off empties BEACON_MEV_RELAY" || fail "BEACON_MEV_RELAY should be empty after off"
+[[ "${MEV_ENABLED}" == "${DATA_DIR}/mev/ENABLED" ]] && grep -q 'date -u .* > "${MEV_ENABLED}"' "${MEV}/mev.sh" \
+  && grep -q 'rm -f "${MEV_ENABLED}"' "${MEV}/mev.sh" \
+  && pass "on/off keep the ENABLED marker under DATA_DIR (read by the monitoring helper)" \
+  || fail "mev.sh should write \${DATA_DIR}/mev/ENABLED on 'on' and remove it on 'off'"
 [[ "${MEV_ENDPOINT}" == "http://127.0.0.1:18550" ]] && grep -qF -- '-addr=127.0.0.1:18550' "${compose}" \
   && pass "beacon endpoint matches the sidecar's listen address" || fail "MEV_ENDPOINT and -addr disagree"
 

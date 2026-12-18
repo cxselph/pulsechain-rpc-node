@@ -25,14 +25,18 @@ class FakeNode:
         self.duties = {}          # epoch -> [(slot, pubkey, index)]
         self.blocks = {}          # slot -> block message
         self.receipts = {}        # block number -> receipts
+        self.full = {}            # block number -> eth_getBlockByNumber(n, true)
         self.fail_old_duties = False
         self.calls = []
 
     def __call__(self, url, body=None, timeout=15):
         self.calls.append(url if body is None else body["method"])
         if body is not None:
+            n = int(body["params"][0], 16)
+            if body["method"] == "eth_getBlockByNumber":
+                return {"result": self.full.get(n)}
             assert body["method"] == "eth_getBlockReceipts"
-            return {"result": self.receipts.get(int(body["params"][0], 16), [])}
+            return {"result": self.receipts.get(n, [])}
         path = url.split("3500", 1)[1]
         if path == "/eth/v1/node/syncing":
             return {"data": {"head_slot": str(self.head), "is_syncing": self.syncing}}
@@ -112,6 +116,34 @@ class ProposalsTest(unittest.TestCase):
         self.assertIn("validator 99", by[3202]["reason"])
         self.assertEqual((by[3203]["status"], by[3203]["recipient_ok"], by[3203]["tips_wei"]), ("proposed", False, "0"))
         self.assertNotIn("eth_getBlockReceipts", self.node.calls)  # empty block: no receipts call
+
+    def test_builder_block_counts_the_builder_payment(self):
+        builder = "0x" + "b1" * 20
+        self.node.duties[100] = [(3201, PK, 77), (3202, PK, 77)]
+        self.run_once()
+        self.node.head = 3210
+        # 3201: a MEV-Boost block. The builder keeps the tips and pays us in its last transaction.
+        self.node.blocks[3201] = block(77, 5, txs=3, recipient=builder)
+        self.node.receipts[5] = [{"transactionHash": "0xa", "gasUsed": hex(21000), "effectiveGasPrice": hex(150), "status": "0x1"},
+                                 {"transactionHash": "0xb", "gasUsed": hex(21000), "effectiveGasPrice": hex(100), "status": "0x1"},
+                                 {"transactionHash": "0xc", "gasUsed": hex(21000), "effectiveGasPrice": hex(100), "status": "0x1"}]
+        self.node.full[5] = {"transactions": [
+            {"hash": "0xa", "from": "0x" + "22" * 20, "to": FEE, "value": hex(10**18)},  # someone else paying us: not the builder
+            {"hash": "0xb", "from": builder.upper().replace("0X", "0x"), "to": "0x" + "33" * 20, "value": hex(1)},
+            {"hash": "0xc", "from": builder, "to": FEE.upper().replace("0X", "0x"), "value": hex(7 * 10**18)}]}
+        # 3202: pays someone else and has no transfer to us.
+        self.node.blocks[3202] = block(77, 6, txs=1, recipient=builder)
+        self.node.receipts[6] = [{"transactionHash": "0xd", "gasUsed": hex(21000), "effectiveGasPrice": hex(150), "status": "0x1"}]
+        self.node.full[6] = {"transactions": [{"hash": "0xd", "from": builder, "to": FEE, "value": hex(5), "x": 0}]}
+        self.node.receipts[6][0]["status"] = "0x0"   # the transfer failed: it paid nothing
+        log = self.run_once()
+        by = {p["slot"]: p for p in self.data()["proposals"]}
+        b = by[3201]
+        self.assertEqual((b["builder"], b["recipient_ok"], b["tips_wei"], b["block_tips_wei"]),
+                         (True, True, str(7 * 10**18), str(21000 * 50)))
+        self.assertIn("proposed block 5 at slot 3201 by a builder (3 transactions)", log)
+        self.assertNotIn("builder", by[3202])
+        self.assertEqual((by[3202]["recipient_ok"], by[3202]["tips_wei"]), (False, str(21000 * 50)))
 
     def test_waits_for_settle_and_sync(self):
         self.node.duties[100] = [(3210, PK, 77)]

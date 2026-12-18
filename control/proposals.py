@@ -13,6 +13,12 @@ Read-only towards the node: it only asks this node's own APIs.
      another proposer, means the proposal was missed.
   3. go-pulse's receipts for that block (eth_getBlockReceipts) give the priority
      fees (tips) the fee recipient earned: gasUsed x (effectiveGasPrice - baseFee).
+  4. A block whose fee recipient isn't ours came from a builder (MEV-Boost): the
+     builder keeps the tips and pays us with a transfer from its fee recipient to
+     ours, normally the block's last transaction. Those transfers are what the
+     proposal earned (stored as tips_wei, like a local block's tips). A block that
+     pays someone else and has no such transfer is the red "paid another fee
+     recipient" case.
 
 Writes STATE_DIR/proposals.json for the control page. Standard library only.
 """
@@ -75,6 +81,18 @@ def read_json(path):
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def builder_payment_wei(txs, receipts, builder, ours):
+    """Value moved from the builder (the block's fee recipient) to our fee recipient by
+    successful plain transfers in the block. 0 when there are none."""
+    ok = {r.get("transactionHash"): r.get("status") in (None, "0x1") for r in receipts or []}
+    total = 0
+    for tx in txs or []:
+        if ((tx.get("from") or "").lower() == builder and (tx.get("to") or "").lower() == ours
+                and ok.get(tx.get("hash"), True)):
+            total += int(tx.get("value") or "0x0", 16)
+    return total
 
 
 def tips_wei(receipts, base_fee):
@@ -206,10 +224,18 @@ class Tracker:
         base_fee = int(payload.get("base_fee_per_gas", 0))
         try:
             receipts = rpc(self.rpc_url, "eth_getBlockReceipts", [hex(number)]) if p["txs"] else []
-            p["tips_wei"] = str(tips_wei(receipts, base_fee))
+            tips = tips_wei(receipts, base_fee)
+            p["tips_wei"] = str(tips)
+            if self.fee_recipient and recipient and recipient != self.fee_recipient and p["txs"]:
+                blk = rpc(self.rpc_url, "eth_getBlockByNumber", [hex(number), True]) or {}
+                paid = builder_payment_wei(blk.get("transactions"), receipts, recipient, self.fee_recipient)
+                if paid:
+                    # A builder block: the builder kept the tips and paid us this instead.
+                    p.update(builder=True, tips_wei=str(paid), block_tips_wei=str(tips), recipient_ok=True)
         except Exception as e:  # noqa: BLE001 - the block is recorded; tips just stay unknown
             p["tips_error"] = str(e) or e.__class__.__name__
-        self.log.append(f"proposed block {number} at slot {p['slot']} ({p['txs']} transactions)")
+        kind = " by a builder" if p.get("builder") else ""
+        self.log.append(f"proposed block {number} at slot {p['slot']}{kind} ({p['txs']} transactions)")
 
     def add_gap(self, first, last):
         gaps = self.data.setdefault("gaps", [])

@@ -73,6 +73,8 @@ cmd_on() {
 
   mev_set "${MEV_ROOT_ENV}" MEV_BOOST_ENABLED 1
   mev_set "${MEV_ROOT_ENV}" BEACON_MEV_RELAY "${MEV_ENDPOINT}"
+  install -d -m 0755 "${MEV_DATA}"
+  date -u +%Y-%m-%dT%H:%M:%SZ > "${MEV_ENABLED}"
   recreate_beacon
   mev_set "${VAL_ENV}" VALIDATOR_ENABLE_BUILDER true
   apply_validator
@@ -90,6 +92,7 @@ cmd_off() {
   ask "About to switch MEV-Boost OFF (blocks are built locally again)."
   mev_set "${MEV_ROOT_ENV}" MEV_BOOST_ENABLED 0
   mev_set "${MEV_ROOT_ENV}" BEACON_MEV_RELAY ""
+  rm -f "${MEV_ENABLED}"
   if container_running "${BEACON_CONTAINER}"; then
     recreate_beacon
   fi
@@ -102,7 +105,11 @@ cmd_off() {
 
 cmd_status() {
   local state
-  if mev_switched_on; then echo "Switched on:  yes"; else echo "Switched on:  no"; fi
+  if mev_switched_on; then
+    echo "Switched on:  yes${MEV_ENABLED:+ (since $(cat "${MEV_ENABLED}" 2>/dev/null || echo '?'))}"
+  else
+    echo "Switched on:  no"
+  fi
   if container_running "${MEV_CONTAINER}"; then
     if mev_status_ok; then state="running, relay reachable"; else state="running, relay NOT reachable"; fi
   else
