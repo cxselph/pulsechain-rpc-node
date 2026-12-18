@@ -16,6 +16,9 @@ MEV_ENDPOINT="http://127.0.0.1:18550"
 # The repo's .env: MEV_BOOST_ENABLED, BEACON_MEV_RELAY, MEV_BOOST_RELAY, MEV_BOOST_MIN_BID.
 MEV_ROOT_ENV="${MEV_ROOT_ENV:-${MEV_ROOT}/.env}"
 MEV_STATUS_WAIT_SEC="${MEV_STATUS_WAIT_SEC:-60}"
+# Present while switched on. The monitoring helper reads it (it can't see the repo's .env).
+MEV_DATA="${MEV_DATA:-${DATA_DIR}/mev}"
+MEV_ENABLED="${MEV_DATA}/ENABLED"
 }
 
 # Compose for the sidecar, with the repo root as project directory so it reads the repo's .env.

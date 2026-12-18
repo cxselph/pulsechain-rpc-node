@@ -40,7 +40,7 @@ def fake_status(**over):
     return s
 
 
-def with_validator(enabled=True, running=True, started_at="2026-10-17T10:00:00.123456789Z", **metrics):
+def with_validator(enabled=True, running=True, started_at="2026-10-17T10:00:00.123456789Z", mev=None, **metrics):
     """fake_status with the helper reporting a validator (and Prometheus answering with metrics)."""
     control.validator_metrics = lambda: dict(metrics)
     helper = fake_status()["helper"]
@@ -49,7 +49,17 @@ def with_validator(enabled=True, running=True, started_at="2026-10-17T10:00:00.1
     helper["containers"]["pulse-validator"] = ({"running": running, "status": "running" if running else "exited",
                                                 "started_at": started_at} if enabled else
                                                {"running": False, "status": "not installed"})
+    if mev is not None:
+        helper["mev"] = mev
     return fake_status(helper=helper)
+
+
+def swap_log(pool, log_index, token0_in):
+    """A Uniswap-V2 Swap event: 10 of one token in, 9 of the other out."""
+    amounts = (10, 0, 0, 9) if token0_in else (0, 10, 9, 0)
+    return {"address": pool, "logIndex": hex(log_index), "topics": [
+        "0xd78ad95fa46c994b6551d0da85fc275fe613ce37657fb8d5e3d130840159d822", "0x" + "00" * 32, "0x" + "00" * 32],
+        "data": "0x" + "".join(f"{a:064x}" for a in amounts)}
 
 
 class AppTest(unittest.TestCase):
@@ -707,6 +717,69 @@ class AppTest(unittest.TestCase):
         self.assertEqual(self.c.get("/validator/block/1", base_url=BASE).status_code, 404)
         control._rpc = lambda *a, **k: (_ for _ in ()).throw(OSError("go-pulse down"))
         self.assertIn("go-pulse down", self.c.get("/validator/block/25000000", base_url=BASE).get_data(as_text=True))
+
+    def test_card_mev_line(self):
+        self.login()
+        on = {"enabled": True, "running": True, "relay_ok": True, "beacon_uses": True,
+              "relay": "boost-relay.vouch.run", "min_bid": "2000"}
+        cases = [(None, None),
+                 ({"enabled": False, "running": False}, "off"),
+                 (dict(on), "boost-relay.vouch.run · min bid 2000 PLS"),
+                 (dict(on, relay_ok=False), "on, relay not reachable"),
+                 (dict(on, running=False), "the sidecar isn't running"),
+                 (dict(on, beacon_uses=False), "Prysm isn't using it yet")]
+        for mev, want in cases:
+            self.status = with_validator(status=3.0, mev=mev)
+            html = self.c.get("/", base_url=BASE).get_data(as_text=True)
+            if want is None:
+                self.assertNotIn("MEV-Boost", html)  # helper too old to report it
+            else:
+                self.assertIn("MEV-Boost", html); self.assertIn(want, html)
+
+    def test_builder_block_with_a_sandwich(self):
+        self.login()
+        builder, pool = "0x" + "b1" * 20, "0x" + "70" * 20
+        bot, user, router = "0x" + "a1" * 20, "0x" + "c3" * 20, "0x" + "e4" * 20
+        row = dict(self.proposed(3210, 25_000_000, txs=4, tips=7 * 10**18), builder=True,
+                   fee_recipient=builder, block_tips_wei=str(3 * 10**18))
+        self.write_proposals([row])
+        self.status = with_validator(status=3.0)
+        self.assertEqual(self.status["validator"]["proposals"]["builder"], 1)
+        self.assertNotIn("fee recipient", self.status["health"][1])  # a builder block is not a mismatch
+        html = self.c.get("/validator/proposals", base_url=BASE).get_data(as_text=True)
+        self.assertIn("Paid to you", html); self.assertIn("1 block by a builder", html)
+        self.assertNotIn("Fee recipient mismatch", html)
+        h = lambda i: "0x" + f"{i:02x}" * 32  # noqa: E731
+        blk = {"hash": "0x" + "ee" * 32, "timestamp": hex(1_764_000_000), "miner": builder, "baseFeePerGas": hex(100),
+               "gasUsed": hex(84000), "gasLimit": hex(45_000_000), "transactions": [
+                   {"hash": h(1), "from": bot, "to": router, "value": "0x0", "input": "0x38ed1739"},
+                   {"hash": h(2), "from": user, "to": "0x" + "f5" * 20, "value": "0x0", "input": "0x8218b58f"},
+                   {"hash": h(3), "from": bot, "to": router, "value": "0x0", "input": "0x5c11d795"},
+                   {"hash": h(4), "from": builder, "to": self.FEE, "value": hex(7 * 10**18), "input": "0x"}]}
+        receipts = [{"transactionHash": h(1), "gasUsed": hex(21000), "effectiveGasPrice": hex(100), "status": "0x1",
+                     "logs": [swap_log(pool, 0, True)]},
+                    {"transactionHash": h(2), "gasUsed": hex(21000), "effectiveGasPrice": hex(100), "status": "0x1",
+                     "logs": [swap_log(pool, 1, True)]},
+                    {"transactionHash": h(3), "gasUsed": hex(21000), "effectiveGasPrice": hex(100), "status": "0x1",
+                     "logs": [swap_log(pool, 2, False)]},
+                    {"transactionHash": h(4), "gasUsed": hex(21000), "effectiveGasPrice": hex(100), "status": "0x1", "logs": []}]
+        orig = control._rpc
+        self.addCleanup(setattr, control, "_rpc", orig)
+        control._rpc = lambda method, params, timeout=15: blk if method == "eth_getBlockByNumber" else receipts
+        html = self.c.get("/validator/block/25000000", base_url=BASE).get_data(as_text=True)
+        self.assertIn("1 sandwich trade in this block", html)
+        self.assertIn("A builder built this block", html)
+        self.assertIn("Paid to you", html); self.assertIn("7.00 PLS", html)
+        self.assertIn("builder → you", html)
+        self.assertIn("front-run", html); self.assertIn("back-run", html); self.assertIn("sandwiched", html)
+        self.assertIn("the builder's", html); self.assertNotIn("not your fee recipient", html)
+        b = control.proposed_block(25_000_000, builder=True, ours=self.FEE)
+        self.assertEqual([t["role"] for t in b["txs"]], ["front-run", "victim", "back-run", None])
+        self.assertEqual([t["payment"] for t in b["txs"]], [False, False, False, True])
+        # A local block: no payment marker, no sandwich banner when there is none.
+        receipts[1]["logs"] = []
+        b = control.proposed_block(25_000_000, builder=False, ours=self.FEE)
+        self.assertEqual(b["sandwiches"], []); self.assertFalse(any(t["payment"] for t in b["txs"]))
 
     def test_explorer_links(self):
         self.login()

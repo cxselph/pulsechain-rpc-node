@@ -21,6 +21,9 @@ BEACON_URL = os.environ.get("PULSE_BEACON_URL", "http://127.0.0.1:3500")
 OUT_DIR = os.environ.get("STATE_DIRECTORY", "/var/lib/pulse-node-metrics")
 # Present only while the validator is switched on (validator/enable.sh).
 VALIDATOR_ENABLED = os.environ.get("PULSE_VALIDATOR_ENABLED", "/blockchain/validator/ENABLED")
+# Present only while MEV-Boost is switched on (mev/mev.sh on), and its sidecar's status call.
+MEV_ENABLED = os.environ.get("PULSE_MEV_ENABLED", "/blockchain/mev/ENABLED")
+MEV_STATUS_URL = os.environ.get("PULSE_MEV_STATUS_URL", "http://127.0.0.1:18550/eth/v1/builder/status")
 OUT_FILE = "pulse_node.prom"
 RESYNC_FILE = "resync.json"
 TIMEOUT = 5
@@ -155,8 +158,21 @@ def collect():
     # Gates the validator alerts, so a switched-off validator raises nothing.
     put("pulse_validator_enabled", "1 while the validator is switched on (validator/enable.sh)",
         int(os.path.exists(VALIDATOR_ENABLED)))
+    # MEV-Boost: gates its alert, and whether the sidecar (with -relay-check) reaches the relay.
+    mev_on = os.path.exists(MEV_ENABLED)
+    put("pulse_mev_boost_enabled", "1 while MEV-Boost is switched on (mev/mev.sh on)", int(mev_on))
+    if mev_on:
+        put("pulse_mev_boost_relay_ok", "1 if the MEV-Boost sidecar answers and reaches its relay", int(mev_relay_ok()))
     put("pulse_metrics_last_run_timestamp_seconds", "When this helper last ran", int(time.time()))
     return metrics
+
+
+def mev_relay_ok():
+    try:
+        with urllib.request.urlopen(MEV_STATUS_URL, timeout=TIMEOUT) as resp:
+            return 200 <= resp.status < 300
+    except OSError:
+        return False
 
 
 def boot_time():

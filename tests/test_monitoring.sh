@@ -157,6 +157,17 @@ for uid in ${val_uids}; do
   [[ "${expr}" == *"and on() max(pulse_validator_enabled) == 1)" ]] && pass "${uid}: only while switched on" \
     || fail "${uid}: must end with 'and on() max(pulse_validator_enabled) == 1' so it stays quiet while switched off"
 done
+mev_expr="$(awk '$0 ~ "uid: pulse-mev-relay$" {f=1} f && /expr:/ {sub(/^ *expr: \x27/, ""); sub(/\x27$/, ""); print; exit}' "${rules}")"
+if [[ -n "${mev_expr}" ]] && grep -qF "expr: '${mev_expr}'" "${ROOT}/tests/promtool/validator_alerts_test.yml" \
+   && [[ "${mev_expr}" == *"and on() max(pulse_mev_boost_enabled) == 1)" ]]; then
+  pass "pulse-mev-relay: has a promtool test and stays quiet while MEV-Boost is off"
+else
+  fail "pulse-mev-relay: expression must match tests/promtool/validator_alerts_test.yml and end with 'and on() max(pulse_mev_boost_enabled) == 1)'"
+fi
+grep -qE 'targets: \["127\.0\.0\.1:18551"\]' "${MON}/prometheus/prometheus.yml" && pass "Prometheus scrapes MEV-Boost metrics on 127.0.0.1:18551" \
+  || fail "prometheus.yml should scrape mev-boost at 127.0.0.1:18551"
+grep -q '^Environment=PULSE_MEV_ENABLED=@DATA_DIR@/mev/ENABLED$' "${MON}/exporter/pulse-node-metrics.service" \
+  && pass "status helper looks for the MEV-Boost marker under DATA_DIR" || fail "pulse-node-metrics.service should set PULSE_MEV_ENABLED=@DATA_DIR@/mev/ENABLED"
 grep -qE 'targets: \["127\.0\.0\.1:8081"\]' "${MON}/prometheus/prometheus.yml" && pass "Prometheus scrapes the validator on 127.0.0.1:8081" \
   || fail "prometheus.yml should scrape the validator at 127.0.0.1:8081"
 grep -q '^Environment=PULSE_VALIDATOR_ENABLED=@DATA_DIR@/validator/ENABLED$' "${MON}/exporter/pulse-node-metrics.service" \
@@ -300,6 +311,17 @@ expect(run(url, url), pulse_validator_enabled=0)
 open(marker, "w").write("2026-10-25T00:00:00Z\n")
 expect(run(url, url), pulse_validator_enabled=1)
 print("PASS: helper reports the validator switch")
+
+# MEV-Boost switch: no relay metric while off; with the marker, relay_ok from the status call.
+mev_marker = os.path.join(tempfile.mkdtemp(), "ENABLED")
+os.environ["PULSE_MEV_ENABLED"] = mev_marker
+os.environ["PULSE_MEV_STATUS_URL"] = "http://127.0.0.1:9/eth/v1/builder/status"
+m = run(url, url)
+expect(m, pulse_mev_boost_enabled=0)
+assert "pulse_mev_boost_relay_ok" not in m
+open(mev_marker, "w").write("2026-12-18T00:00:00Z\n")
+expect(run(url, url), pulse_mev_boost_enabled=1, pulse_mev_boost_relay_ok=0)
+print("PASS: helper reports the MEV-Boost switch")
 
 m = run("http://127.0.0.1:9", "http://127.0.0.1:9")
 expect(m, pulse_el_up=0, pulse_cl_up=0)

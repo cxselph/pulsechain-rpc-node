@@ -23,6 +23,8 @@ from flask import Flask, abort, jsonify, redirect, render_template, request, sen
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash
 
+import sandwich
+
 # Served at the site root and before sign-in: Safari fetches these without the session, and other
 # pages (e.g. a links dashboard) look for /favicon.ico.
 HOME_SCREEN_FILES = {
@@ -356,7 +358,8 @@ def create_app(config=None):
         if not mine:
             abort(404)  # only blocks this validator proposed
         try:
-            block = proposed_block(number)
+            ours = (collect_status().get("validator") or {}).get("fee_recipient") or ""
+            block = proposed_block(number, builder=bool(mine.get("builder")), ours=ours)
             error = None
         except Exception as e:  # noqa: BLE001
             block, error = None, str(e) or e.__class__.__name__
@@ -537,6 +540,7 @@ def validator_state(s):
     v["metrics"] = {key: found.get(key) for key in VALIDATOR_QUERIES}
     status = v["metrics"].get("status")
     v["status_text"] = VALIDATOR_STATUS.get(int(status)) if status is not None else None
+    v["mev"] = helper.get("mev")  # None from a helper too old to report it
     v["proposals"] = read_proposals() if v.get("enabled") else None
     v["earnings"] = read_earnings() if v.get("enabled") else None
     if not v.get("enabled"):
@@ -590,6 +594,7 @@ def read_proposals():
     rows = sorted((x for x in data.get("proposals") or [] if isinstance(x, dict)),
                   key=lambda x: x.get("slot", 0), reverse=True)
     proposed = [x for x in rows if x.get("status") == "proposed"]
+    # tips_wei: a local block's tips, or a builder block's payment to us (proposals.py).
     tips = sum(int(x.get("tips_wei") or 0) for x in proposed)
     now = time.time()
     upcoming = sorted([x for x in (data.get("upcoming") or []) if x.get("time", 0) > now - 30]
@@ -599,6 +604,7 @@ def read_proposals():
     return {"exists": bool(data), "proposals": rows, "proposed": len(proposed),
             "missed": sum(1 for x in rows if x.get("status") == "missed"),
             "txs": sum(x.get("txs") or 0 for x in proposed), "tips_wei": tips,
+            "builder": sum(1 for x in proposed if x.get("builder")),
             "upcoming": upcoming, "gaps": data.get("gaps") or [], "note": data.get("note"),
             "updated": updated, "stale": bool(updated) and now - updated > 600,
             "bad_recipient": [x for x in proposed if x.get("recipient_ok") is False]}
@@ -668,13 +674,18 @@ def read_earnings():
     return out
 
 
-def proposed_block(number):
-    """One block's transactions with what each paid the fee recipient (tip)."""
+def proposed_block(number, builder=False, ours=""):
+    """One block's transactions with what each paid the fee recipient (tip), the builder's
+    payment to us (a builder block), and any sandwich trades (control/app/sandwich.py)."""
     blk = _rpc("eth_getBlockByNumber", [hex(number), True])
     if not blk:
         raise RuntimeError("go-pulse doesn't have this block")
     base_fee = _num(blk.get("baseFeePerGas") or 0)
-    receipts = {r["transactionHash"]: r for r in (_rpc("eth_getBlockReceipts", [hex(number)]) or [])}
+    receipt_list = _rpc("eth_getBlockReceipts", [hex(number)]) or []
+    receipts = {r["transactionHash"]: r for r in receipt_list}
+    found = sandwich.find(blk.get("transactions") or [], receipt_list)
+    role = sandwich.roles(found)
+    miner = (blk.get("miner") or "").lower()
     txs, tips = [], 0
     for tx in blk.get("transactions") or []:
         r = receipts.get(tx.get("hash")) or {}
@@ -686,12 +697,16 @@ def proposed_block(number):
                     "created": r.get("contractAddress") if not tx.get("to") else None,
                     "value_wei": _num(tx.get("value") or 0), "gas_used": gas, "tip_wei": tip,
                     "ok": _num(r["status"]) == 1 if "status" in r else None,
+                    "role": role.get(tx.get("hash")),
+                    "payment": bool(builder and ours) and (tx.get("from") or "").lower() == miner
+                    and (tx.get("to") or "").lower() == ours.lower() and _num(tx.get("value") or 0) > 0,
                     "method": (tx.get("input") or "0x")[:10] if len(tx.get("input") or "0x") >= 10 else ""})
     return {"number": number, "hash": blk.get("hash"), "time": _num(blk.get("timestamp") or 0),
             "miner": blk.get("miner"), "gas_used": _num(blk.get("gasUsed") or 0),
             "gas_limit": _num(blk.get("gasLimit") or 0), "base_fee": base_fee,
             "count": len(txs), "txs": txs[:BLOCK_TX_LIMIT], "tips_wei": tips,
-            "burned_wei": base_fee * _num(blk.get("gasUsed") or 0)}
+            "burned_wei": base_fee * _num(blk.get("gasUsed") or 0), "sandwiches": found,
+            "flagged": sum(1 for t in txs[BLOCK_TX_LIMIT:] if t["role"])}
 
 
 # --- on-chain key check --------------------------------------------------------

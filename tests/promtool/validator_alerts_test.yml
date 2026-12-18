@@ -6,6 +6,29 @@ rule_files: []
 evaluation_interval: 1m
 
 tests:
+  # MEV-Boost (pulse-mev-relay): switched off -> nothing, even with no relay metric.
+  - interval: 1m
+    input_series:
+      - {series: 'pulse_mev_boost_enabled{job="node", instance="127.0.0.1:9100"}', values: '0x40'}
+    promql_expr_test:
+      - {expr: 'count((max(pulse_mev_boost_relay_ok) == 0 or absent(pulse_mev_boost_relay_ok)) and on() max(pulse_mev_boost_enabled) == 1)', eval_time: 30m, exp_samples: []}
+
+  # Switched on, relay reachable -> nothing; not reachable -> alert.
+  - interval: 1m
+    input_series:
+      - {series: 'pulse_mev_boost_enabled{job="node", instance="127.0.0.1:9100"}', values: '1x40'}
+      - {series: 'pulse_mev_boost_relay_ok{job="node", instance="127.0.0.1:9100"}', values: '1x20 0x20'}
+    promql_expr_test:
+      - {expr: 'count((max(pulse_mev_boost_relay_ok) == 0 or absent(pulse_mev_boost_relay_ok)) and on() max(pulse_mev_boost_enabled) == 1)', eval_time: 10m, exp_samples: []}
+      - {expr: 'count((max(pulse_mev_boost_relay_ok) == 0 or absent(pulse_mev_boost_relay_ok)) and on() max(pulse_mev_boost_enabled) == 1)', eval_time: 30m, exp_samples: [{labels: '{}', value: 1}]}
+
+  # Switched on but the helper wrote no relay metric (sidecar check never ran) -> alert.
+  - interval: 1m
+    input_series:
+      - {series: 'pulse_mev_boost_enabled{job="node", instance="127.0.0.1:9100"}', values: '1x40'}
+    promql_expr_test:
+      - {expr: 'count((max(pulse_mev_boost_relay_ok) == 0 or absent(pulse_mev_boost_relay_ok)) and on() max(pulse_mev_boost_enabled) == 1)', eval_time: 30m, exp_samples: [{labels: '{}', value: 1}]}
+
   # Switched off: a down validator client raises nothing.
   - interval: 1m
     input_series:

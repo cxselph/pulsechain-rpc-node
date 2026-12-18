@@ -7,13 +7,22 @@
   <a href="{{ EXPLORER }}/block/{{ p.block_number }}" target="_blank" rel="noopener noreferrer">Open in the explorer</a></p>
 {% if error %}<p class="msg error">Couldn't read the block from go-pulse: {{ error }}</p>
 {% else %}
+{% if b.sandwiches %}<div class="banner red"><strong>{{ b.sandwiches | length }} sandwich trade{{ '' if b.sandwiches | length == 1 else 's' }} in this block</strong>
+  <span>Someone traded just before and just after another user's swap on the same pool, at that user's expense. {% if p.builder %}A builder built this block (MEV-Boost), so it was signed without seeing its contents.{% else %}This block was built locally from the public mempool.{% endif %} The marked rows below show who did what.</span></div>{% endif %}
 <section class="card">
   <dl>
     <dt>Transactions</dt><dd>{{ b.count | num }}</dd>
     <dt>Gas used</dt><dd>{{ b.gas_used | num }} of {{ b.gas_limit | num }}{% if b.gas_limit %} ({{ '%.0f%%' % (100 * b.gas_used / b.gas_limit) }}){% endif %}</dd>
+    {% if p.builder %}
+    <dt>Built by</dt><dd>a builder, through MEV-Boost</dd>
+    <dt>Paid to you</dt><dd><strong>{{ p.tips_wei | pls }} PLS</strong> <span class="hint">(the builder's transfer, marked below)</span></dd>
+    <dt>Tips (to the builder)</dt><dd>{{ b.tips_wei | pls }} PLS</dd>
+    {% else %}
     <dt>Tips to you</dt><dd>{{ b.tips_wei | pls }} PLS</dd>
+    {% endif %}
     <dt>Burned (base fee)</dt><dd>{{ b.burned_wei | pls }} PLS</dd>
-    <dt>Fee recipient</dt><dd><code>{{ b.miner }}</code>{% if p.recipient_ok is true %} <span class="good">yours</span>{% elif p.recipient_ok is false %} <span class="bad">not your fee recipient</span>{% endif %}</dd>
+    <dt>Fee recipient</dt><dd><code>{{ b.miner }}</code>{% if p.builder %} <span class="hint">the builder's</span>{% elif p.recipient_ok is true %} <span class="good">yours</span>{% elif p.recipient_ok is false %} <span class="bad">not your fee recipient</span>{% endif %}</dd>
+    <dt>Sandwiches</dt><dd>{% if b.sandwiches %}<span class="bad">{{ b.sandwiches | length }}</span>{% else %}none found{% endif %} <span class="hint">(two-transaction ones on a single pool; a lower bound)</span></dd>
     <dt>Hash</dt><dd><code>{{ b.hash }}</code></dd>
   </dl>
 </section>
@@ -30,11 +39,11 @@
       <td>{% if t.to %}<code>{{ t.to[:8] }}…{{ t.to[-4:] }}</code>{% else %}<span class="hint">new contract</span>{% endif %}{% if t.method %} <span class="hint">{{ t.method }}</span>{% endif %}</td>
       <td class="num">{{ t.value_wei | pls }}</td>
       <td class="num">{{ t.tip_wei | pls }}</td>
-      <td>{% if t.ok is false %}<span class="bad">failed</span>{% endif %}</td>
+      <td>{% if t.ok is false %}<span class="bad">failed</span>{% endif %}{% if t.payment %} <span class="good">builder → you</span>{% endif %}{% if t.role == 'victim' %} <span class="warn">sandwiched</span>{% elif t.role %} <span class="bad">{{ t.role }}</span>{% endif %}</td>
     </tr>
     {% endfor %}
   </table></div>
-  {% if b.count > b.txs | length %}<p class="hint">Showing the first {{ b.txs | length | num }} of {{ b.count | num }}.</p>{% endif %}
+  {% if b.count > b.txs | length %}<p class="hint">Showing the first {{ b.txs | length | num }} of {{ b.count | num }}.{% if b.flagged %} {{ b.flagged | num }} more marked transaction(s) are past that.{% endif %}</p>{% endif %}
   {% endif %}
 </section>
 {% endif %}

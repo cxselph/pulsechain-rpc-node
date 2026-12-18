@@ -484,6 +484,33 @@ groups:
         annotations:
           summary: 'The validator is switched on, but Prometheus hasn''t reached its client for 5 minutes. While it''s down it misses every attestation and loses a little balance.'
           description: 'On the VM: ./validator/status.sh and ./validator/logs.sh. If it was stopped on purpose, start it with sudo ./validator/start.sh (or switch it off with sudo ./validator/disable.sh).'
+      - uid: pulse-mev-relay
+        title: 'MEV-Boost can''t reach its relay'
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: 'count((max(pulse_mev_boost_relay_ok) == 0 or absent(pulse_mev_boost_relay_ok)) and on() max(pulse_mev_boost_enabled) == 1)'
+              instant: true
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        for: 10m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning }
+        annotations:
+          summary: 'MEV-Boost is switched on, but for 10 minutes its sidecar hasn''t answered or can''t reach the relay. Proposals still work: Prysm builds the block itself when the relay doesn''t answer.'
+          description: 'On the VM: ./mev/mev.sh status and docker logs --tail 50 pulse-mev-boost. Relay down for long? Switch it off with sudo ./mev/mev.sh off.'
       - uid: pulse-val-missed
         title: 'Validator is missing attestations'
         condition: C

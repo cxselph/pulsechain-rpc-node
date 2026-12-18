@@ -4,8 +4,9 @@
 <p><a href="{{ url_for('index') }}#validator">← Back</a></p>
 <h1>Block proposals</h1>
 <p class="hint">Read-only. Every minute the watchdog asks this node's Prysm which slots the validator is due to propose,
-  then reads each block once its slot has passed. Tips are the priority fees the transactions paid the fee recipient;
-  the base fee is burned.</p>
+  then reads each block once its slot has passed. Paid to you: for a block built here, the priority fees (tips) the
+  transactions paid the fee recipient (the base fee is burned); for a builder's block (MEV-Boost), the builder's
+  transfer to the fee recipient (the tips go to the builder).</p>
 {% if p.note %}<p class="msg">{{ p.note }}</p>{% endif %}
 {% if p.bad_recipient %}<div class="banner red"><strong>Fee recipient mismatch</strong><span>{{ p.bad_recipient | length }} proposed block(s) paid an address other than the validator's fee recipient ({{ (v.fee_recipient or 'not set') }}).</span></div>{% endif %}
 
@@ -14,7 +15,7 @@
     <dt>Proposed</dt><dd>{{ p.proposed | num }}</dd>
     <dt>Missed</dt><dd class="{{ 'bad' if p.missed }}">{{ p.missed | num }}</dd>
     <dt>Transactions</dt><dd>{{ p.txs | num }}</dd>
-    <dt>Tips earned</dt><dd>{{ p.tips_wei | pls }} PLS</dd>
+    <dt>Paid to you</dt><dd>{{ p.tips_wei | pls }} PLS{% if p.builder %} · {{ p.builder | num }} block{{ '' if p.builder == 1 else 's' }} by a builder{% endif %}</dd>
     {% for u in p.upcoming %}<dt>Scheduled</dt><dd>slot {{ u.slot | num }} · {{ u.time | when }}</dd>{% endfor %}
     <dt>Last checked</dt><dd class="{{ 'warn' if p.stale }}">{{ p.updated | when if p.updated else 'never' }}</dd>
   </dl>
@@ -27,7 +28,7 @@
   {% if not done %}<p>None yet. A validator is picked at random to propose now and then, so it can take days or weeks.</p>
   {% else %}
   <div class="table-scroll"><table class="list">
-    <tr><th>Time</th><th class="num">Slot</th><th class="num">Block</th><th class="num">Txs</th><th class="num">Gas used</th><th class="num">Tips (PLS)</th><th></th></tr>
+    <tr><th>Time</th><th class="num">Slot</th><th class="num">Block</th><th class="num">Txs</th><th class="num">Gas used</th><th class="num">Paid to you (PLS)</th><th></th></tr>
     {% for x in done %}
     <tr>
       <td>{{ x.time | when }}</td><td class="num">{{ x.slot | num }}</td>
@@ -36,7 +37,7 @@
       <td class="num">{{ x.txs | num }}</td>
       <td class="num">{{ '%.0f%%' % (100 * x.gas_used / x.gas_limit) if x.gas_limit else '—' }}</td>
       <td class="num">{{ x.tips_wei | pls if x.tips_wei is defined else '—' }}</td>
-      <td>{% if x.recipient_ok is false %}<span class="bad">paid {{ x.fee_recipient }}</span>{% endif %}</td>
+      <td>{% if x.recipient_ok is false %}<span class="bad">paid {{ x.fee_recipient }}</span>{% elif x.builder %}<span class="hint">builder</span>{% endif %}</td>
       {% else %}
       <td colspan="4" class="bad">missed</td><td class="hint">{{ x.reason }}</td>
       {% endif %}
