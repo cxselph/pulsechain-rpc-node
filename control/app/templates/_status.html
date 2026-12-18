@@ -146,9 +146,9 @@
     <dt>Fee recipient</dt><dd><code>{{ v.fee_recipient or 'not set' }}</code></dd>
     {% set mv = v.mev %}
     {% if mv %}<dt>MEV-Boost</dt><dd>{% if not mv.enabled %}off <span class="hint">(blocks built here)</span>{% if mv.running %} · <span class="warn">sidecar still running</span>{% endif %}
-      {% elif not mv.running %}<span class="bad">on, but the sidecar isn't running</span> <span class="hint">(blocks built here)</span>
-      {% elif not mv.relay_ok %}<span class="warn">on, relay not reachable</span> <span class="hint">(blocks built here)</span>
-      {% elif not mv.beacon_uses %}<span class="warn">on, but Prysm isn't using it yet</span> <span class="hint">(sudo ./mev/mev.sh on)</span>
+      {% elif not mv.running %}<span class="bad">on, but the sidecar isn't running</span> <span class="hint">(blocks built here)</span> · <a href="{{ url_for('validator_mev') }}">check</a>
+      {% elif not mv.relay_ok %}<span class="warn">on, relay not reachable</span> <span class="hint">(blocks built here)</span> · <a href="{{ url_for('validator_mev') }}">check</a>
+      {% elif not mv.beacon_uses %}<span class="warn">on, but Prysm isn't using it yet</span> <span class="hint">(sudo ./mev/mev.sh on)</span> · <a href="{{ url_for('validator_mev') }}">check</a>
       {% else %}<span class="good">on</span> · {{ mv.relay }} · min bid {{ mv.min_bid }} PLS{% endif %}</dd>{% endif %}
   </dl>
   {% if v.state == 'doppelganger' %}<p class="hint">After every start it waits 2-3 epochs (about 10-16 minutes) to make sure these keys aren't signing anywhere else. Missing those attestations is expected.</p>{% endif %}
@@ -193,7 +193,7 @@
     </form>
   </div>
   {% if s.stopped %}<p class="hint">Start the node first.</p>{% endif %}
-  <p class="hint" id="validator-checks"><a href="{{ url_for('validator_check', mode='deposits') }}">Check deposits</a> · <a href="{{ url_for('validator_check', mode='status') }}">Check status &amp; withdrawal</a>{% if v.proposals %} · <a href="{{ url_for('validator_proposals') }}">All proposals</a>{% endif %} · <a href="{{ url_for('console') }}">Log</a> · <a href="/grafana/d/pulse-validator" target="grafana" rel="noopener">Grafana</a></p>
+  <p class="hint" id="validator-checks"><a href="{{ url_for('validator_check', mode='deposits') }}">Check deposits</a> · <a href="{{ url_for('validator_check', mode='status') }}">Check status &amp; withdrawal</a>{% if v.proposals %} · <a href="{{ url_for('validator_proposals') }}">All proposals</a>{% endif %}{% if v.mev %} · <a href="{{ url_for('validator_mev') }}">Check MEV-Boost</a>{% endif %} · <a href="{{ url_for('console') }}">Log</a> · <a href="/grafana/d/pulse-validator" target="grafana" rel="noopener">Grafana</a></p>
   {% if not CHECK_PUBKEYS %}<p class="hint">Add <code>VALIDATOR_PUBKEYS=0x…</code> to <code>control/.env</code> so these check your key without pasting it.</p>{% endif %}
   {% endif %}
 </section>

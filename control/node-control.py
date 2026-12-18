@@ -365,12 +365,15 @@ def mev_status(containers):
             "relay": relay.rsplit("@", 1)[-1] if relay else MEV_DEFAULT_RELAY,
             "min_bid": env_value(env, "MEV_BOOST_MIN_BID") or "2000",
             "running": bool((containers.get("pulse-mev-boost") or {}).get("running")),
-            "beacon_uses": False, "relay_ok": None}
+            "beacon_uses": False, "validator_builder": False, "relay_ok": None}
     if info["running"]:
         info["relay_ok"] = mev_relay_ok()
     rc, out = run(["docker", "inspect", "-f", "{{range .Args}}{{println .}}{{end}}", "pulse-beacon"], timeout=30)
     if rc == 0:
         info["beacon_uses"] = any(a.startswith("--http-mev-relay=http") for a in out.splitlines())
+    rc, out = run(["docker", "inspect", "-f", "{{range .Args}}{{println .}}{{end}}", "pulse-validator"], timeout=30)
+    if rc == 0:
+        info["validator_builder"] = "--enable-builder=true" in out.splitlines()
     return info
 
 

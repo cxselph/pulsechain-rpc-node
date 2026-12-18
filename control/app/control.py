@@ -144,6 +144,11 @@ PUBKEY_RE = re.compile(r"0x[0-9a-f]{96}")
 ADDRESS_RE = re.compile(r"0x[0-9a-fA-F]{40}")
 CHECK_PUBKEYS = [k for k in re.split(r"[\s,]+", os.environ.get("VALIDATOR_PUBKEYS", "").strip().lower()) if PUBKEY_RE.fullmatch(k)]
 CHECK_ADDRESS = os.environ.get("VALIDATOR_WITHDRAWAL_ADDRESS", "").strip()
+# MEV-Boost check (/validator/mev): the sidecar's status call, and the gas limit
+# the validator should register (--suggested-gas-limit, VALIDATOR_GAS_LIMIT).
+MEV_STATUS_URL = os.environ.get("CONTROL_MEV_STATUS_URL", "http://127.0.0.1:18550/eth/v1/builder/status")
+MEV_GAS_LIMIT = os.environ.get("CONTROL_MEV_GAS_LIMIT", "45000000")
+RELAY_HOST_RE = re.compile(r"[A-Za-z0-9.-]+(:[0-9]{1,5})?")
 # Beacon API validator statuses, in words.
 BEACON_STATUS_TEXT = {
     "pending_initialized": ("Pending", "Deposit processed; waiting to become eligible for activation."),
@@ -346,6 +351,10 @@ def create_app(config=None):
         reports = [chain_check(k, expected) for k in keys]
         return render_template("validator_check.html", mode=mode, reports=reports, asked=asked,
                                expected=expected, expected_from="control/.env" if CHECK_ADDRESS else "fee recipient")
+
+    @app.get("/validator/mev")
+    def validator_mev():
+        return render_template("mev_check.html", r=mev_check(collect_status()))
 
     @app.get("/validator/proposals")
     def validator_proposals():
@@ -583,6 +592,84 @@ def _rpc(method, params, timeout=15):
     if "error" in reply:
         raise RuntimeError(reply["error"].get("message", "RPC error"))
     return reply["result"]
+
+
+# --- MEV-Boost check -------------------------------------------------------------
+# Read-only: the helper's snapshot (mev/ switched on? sidecar, Prysm, validator flags),
+# the sidecar's status call now, and the relay's public data API for our keys.
+
+def sidecar_ok():
+    try:
+        with urllib.request.urlopen(MEV_STATUS_URL, timeout=5) as r:
+            return 200 <= r.status < 300
+    except OSError:
+        return False
+
+
+def relay_get(host, path, timeout=10):
+    """GET https://<relay host><path> as JSON; None when the relay has no such record."""
+    try:
+        return _get_json(f"https://{host}{path}", timeout=timeout)
+    except urllib.error.HTTPError as e:
+        if e.code in (400, 404):
+            return None
+        raise
+
+
+def mev_check(s):
+    """Everything the MEV-Boost check page shows, with a list of problems."""
+    helper = s.get("helper") or {}
+    m = helper.get("mev")
+    out = {"reported": m is not None, "mev": m or {}, "as_of": helper.get("generated_at"),
+           "fee_recipient": (helper.get("validator") or {}).get("fee_recipient") or "",
+           "gas_limit": MEV_GAS_LIMIT, "validators": [], "problems": [], "warnings": []}
+    if m is None:
+        out["problems"].append("The node-control helper doesn't report MEV-Boost yet (update it with Apply update).")
+        return out
+    on = bool(m.get("enabled"))
+    out["sidecar_now"] = sidecar_ok()
+    if on:
+        if not out["sidecar_now"]:
+            out["problems"].append("The sidecar doesn't answer, or can't reach the relay: blocks are built locally until it does.")
+        if not m.get("beacon_uses"):
+            out["problems"].append("Prysm isn't using MEV-Boost. Run sudo ./mev/mev.sh on again.")
+        if not m.get("validator_builder"):
+            out["problems"].append("The validator isn't registering with the relay (--enable-builder is off). Run sudo ./mev/mev.sh on again.")
+    elif m.get("running"):
+        out["warnings"].append("Switched off, but the sidecar is still running. sudo ./mev/mev.sh off stops it.")
+    host = m.get("relay") or ""
+    if not RELAY_HOST_RE.fullmatch(host):
+        out["problems"].append("The relay's address in .env (MEV_BOOST_RELAY) doesn't look like a host name.")
+        return out
+    out["relay"] = host
+    want_fee = out["fee_recipient"].lower()
+    for pk in CHECK_PUBKEYS:
+        k = {"pubkey": pk}
+        try:
+            reg = relay_get(host, f"/relay/v1/data/validator_registration?pubkey={pk}")
+            msg = (reg or {}).get("message") or {}
+            if msg:
+                k["registration"] = {"fee_recipient": msg.get("fee_recipient", ""), "gas_limit": str(msg.get("gas_limit", "")),
+                                     "time": _num(msg.get("timestamp") or 0)}
+                k["fee_ok"] = bool(want_fee) and msg.get("fee_recipient", "").lower() == want_fee
+                k["gas_ok"] = str(msg.get("gas_limit", "")) == MEV_GAS_LIMIT
+                if want_fee and not k["fee_ok"]:
+                    out["problems"].append(f"The relay has a different fee recipient for {pk[:10]}… than the validator's.")
+                if not k["gas_ok"]:
+                    out["warnings"].append(f"Registered gas limit {msg.get('gas_limit')} for {pk[:10]}…, expected {MEV_GAS_LIMIT}.")
+            elif on:
+                out["problems"].append(f"The relay has no registration for {pk[:10]}… yet (it comes once per epoch after the validator starts signing).")
+            dl = relay_get(host, f"/relay/v1/data/bidtraces/proposer_payload_delivered?proposer_pubkey={pk}&limit=10") or []
+            k["delivered"] = [{"slot": _num(d.get("slot") or 0), "block": _num(d.get("block_number") or 0),
+                               "value_wei": _num(d.get("value") or 0), "txs": _num(d.get("num_tx") or 0),
+                               "builder": d.get("builder_pubkey", "")} for d in dl if isinstance(d, dict)]
+        except Exception as e:  # noqa: BLE001 - relay down or unreachable from here
+            k["error"] = str(e) or e.__class__.__name__
+            out["problems" if on else "warnings"].append(f"Couldn't ask the relay ({host}): {k['error']}")
+        out["validators"].append(k)
+    if not CHECK_PUBKEYS:
+        out["warnings"].append("No validator key to look up at the relay: add VALIDATOR_PUBKEYS=0x… to control/.env.")
+    return out
 
 
 # --- block proposals -----------------------------------------------------------

@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}MEV-Boost check{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('index') }}#validator">← Back</a></p>
+<h1>MEV-Boost check</h1>
+<p class="hint">Read-only. The setup comes from the node-control helper's last snapshot{% if r.as_of %} ({{ r.as_of | ago }}){% endif %};
+  the sidecar and the relay are asked now. Nothing is changed: switch it with <code>sudo ./mev/mev.sh on</code> / <code>off</code> over SSH.</p>
+{% set m = r.mev %}
+{% if r.problems %}<div class="banner red"><strong>{{ r.problems | length }} problem{{ '' if r.problems | length == 1 else 's' }}</strong>
+  <span>{% for p in r.problems %}{{ p }}{{ ' ' if not loop.last }}{% endfor %}</span></div>
+{% elif r.reported and m.enabled %}<div class="banner green"><strong>MEV-Boost is working</strong>
+  <span>Sidecar up, relay reachable, Prysm and the validator using it{% if r.validators and r.validators[0].registration %}, registered at the relay{% endif %}.</span></div>
+{% elif r.reported %}<div class="banner"><strong>MEV-Boost is off</strong><span>Blocks are built on this node.</span></div>{% endif %}
+{% for w in r.warnings %}<p class="msg">{{ w }}</p>{% endfor %}
+
+{% if r.reported %}
+<section class="card">
+  <h2>Setup</h2>
+  <dl>
+    <dt>Switched on</dt><dd>{{ 'yes' if m.enabled else 'no' }}</dd>
+    <dt>Sidecar</dt><dd>{% if m.running %}running{% else %}not running{% endif %}
+      · status call now: {% if r.sidecar_now %}<span class="good">answers, relay reachable</span>{% elif m.enabled %}<span class="bad">no answer</span>{% else %}no answer{% endif %}</dd>
+    <dt>Prysm</dt><dd>{% if m.beacon_uses %}<span class="{{ 'good' if m.enabled }}">uses MEV-Boost</span>{% else %}builds locally{% endif %}</dd>
+    <dt>Validator</dt><dd>{% if m.validator_builder %}<span class="{{ 'good' if m.enabled }}">registers with the relay</span>{% else %}doesn't register{% endif %}</dd>
+    <dt>Relay</dt><dd>{{ m.relay or '—' }} · min bid {{ m.min_bid }} PLS</dd>
+  </dl>
+</section>
+{% endif %}
+
+{% for k in r.validators %}
+<section class="card">
+  <h2>At the relay</h2>
+  <p><code class="wrap">{{ k.pubkey }}</code></p>
+  {% if k.error is defined %}<p class="bad">Couldn't ask the relay: {{ k.error }}</p>
+  {% else %}
+  {% set g = k.registration %}
+  {% if not g %}<p>No registration{% if m.enabled %} yet. The validator sends one every epoch once it signs (after the doppelganger wait){% endif %}.</p>
+  {% else %}
+  <dl>
+    <dt>Registered</dt><dd>{{ g.time | when }}</dd>
+    <dt>Fee recipient</dt><dd><code>{{ g.fee_recipient }}</code>{% if k.fee_ok %} <span class="good">matches the validator's</span>{% elif r.fee_recipient %} <span class="bad">not the validator's ({{ r.fee_recipient }})</span>{% endif %}</dd>
+    <dt>Gas limit</dt><dd>{{ g.gas_limit | int | num }}{% if k.gas_ok %} <span class="good">as expected</span>{% else %} <span class="warn">expected {{ r.gas_limit | int | num }}</span>{% endif %}</dd>
+  </dl>
+  {% endif %}
+  <h3 class="sub">Blocks the relay delivered</h3>
+  {% if not k.delivered %}<p class="hint">None yet. When a builder's bid wins one of your proposals, it shows here (and on the proposals page as "builder").</p>
+  {% else %}
+  <div class="table-scroll"><table class="list">
+    <tr><th class="num">Slot</th><th class="num">Block</th><th class="num">Txs</th><th class="num">Paid (PLS)</th><th>Builder</th></tr>
+    {% for d in k.delivered %}
+    <tr><td class="num">{{ d.slot | num }}</td><td class="num"><a href="{{ url_for('validator_block', number=d.block) }}">{{ d.block | num }}</a></td>
+      <td class="num">{{ d.txs | num }}</td><td class="num">{{ d.value_wei | pls }}</td><td><code>{{ d.builder[:12] }}…</code></td></tr>
+    {% endfor %}
+  </table></div>
+  {% endif %}
+  {% endif %}
+</section>
+{% endfor %}
+{% endblock %}

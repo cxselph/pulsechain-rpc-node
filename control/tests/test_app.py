@@ -736,6 +736,68 @@ class AppTest(unittest.TestCase):
             else:
                 self.assertIn("MEV-Boost", html); self.assertIn(want, html)
 
+    def test_mev_check_page(self):
+        self.assertEqual(self.c.get("/validator/mev", base_url=BASE).status_code, 302)  # signed out
+        self.login()
+        pk = "0x91" + "ab" * 47
+        for name, val in (("CHECK_PUBKEYS", [pk]), ("sidecar_ok", lambda: True), ("_get_json", None)):
+            self.addCleanup(setattr, control, name, getattr(control, name))
+            if val is not None:
+                setattr(control, name, val)
+        on = {"enabled": True, "running": True, "relay_ok": True, "beacon_uses": True, "validator_builder": True,
+              "relay": "boost-relay.vouch.run", "min_bid": "2000"}
+        asked = []
+        relay = {"reg": {"message": {"fee_recipient": "0x000000000000000000000000000000000000dEaD",
+                                     "gas_limit": "45000000", "timestamp": "1797597395", "pubkey": pk}},
+                 "delivered": [{"slot": "11400000", "block_number": "28340000", "value": str(16_000 * 10**18),
+                                "num_tx": "88", "builder_pubkey": "0xb6bba85e62f6d743"}]}
+
+        def get_json(url, timeout=3):
+            asked.append(url)
+            if "validator_registration" in url:
+                if relay["reg"] is None:
+                    raise control.urllib.error.HTTPError(url, 400, "no registration", {}, None)
+                return relay["reg"]
+            return relay["delivered"]
+        control._get_json = get_json
+
+        # All good: green banner, registration matches, the delivered block links to its page.
+        self.status = with_validator(status=3.0, mev=dict(on))
+        html = self.c.get("/validator/mev", base_url=BASE).get_data(as_text=True)
+        self.assertIn("MEV-Boost is working", html); self.assertIn("matches the validator", html)
+        self.assertIn("45,000,000", html); self.assertIn("as expected", html)
+        self.assertIn('href="/validator/block/28340000"', html); self.assertIn("16,000.00", html)
+        self.assertTrue(asked[0].startswith(f"https://boost-relay.vouch.run/relay/v1/data/validator_registration?pubkey={pk}"))
+        self.assertIn("Check MEV-Boost", self.c.get("/", base_url=BASE).get_data(as_text=True))  # always linked
+        # Problems: sidecar silent, validator not registering, wrong fee recipient, 30M gas.
+        control.sidecar_ok = lambda: False
+        relay["reg"]["message"].update(fee_recipient="0x" + "66" * 20, gas_limit="30000000")
+        self.status = with_validator(status=3.0, mev=dict(on, validator_builder=False))
+        html = self.c.get("/validator/mev", base_url=BASE).get_data(as_text=True)
+        self.assertIn("3 problems", html); self.assertIn("doesn&#39;t answer", html)
+        self.assertIn("--enable-builder is off", html); self.assertIn("different fee recipient", html)
+        self.assertIn("expected 45,000,000", html)
+        # No registration yet; the relay itself down.
+        control.sidecar_ok = lambda: True
+        relay["reg"] = None
+        self.status = with_validator(status=3.0, mev=dict(on))
+        self.assertIn("no registration for", self.c.get("/validator/mev", base_url=BASE).get_data(as_text=True))
+        control._get_json = lambda url, timeout=3: (_ for _ in ()).throw(OSError("relay down"))
+        self.assertIn("Couldn&#39;t ask the relay", self.c.get("/validator/mev", base_url=BASE).get_data(as_text=True))
+        # Off: no problems, just a note; a sidecar left running is a warning.
+        self.status = with_validator(status=3.0, mev={"enabled": False, "running": True, "relay": "boost-relay.vouch.run",
+                                                       "min_bid": "2000"})
+        html = self.c.get("/validator/mev", base_url=BASE).get_data(as_text=True)
+        self.assertIn("MEV-Boost is off", html); self.assertIn("still running", html); self.assertNotIn("problem", html)
+        # A strange relay address from .env is never put in a URL.
+        control._get_json = get_json; asked.clear()
+        self.status = with_validator(status=3.0, mev=dict(on, relay="evil.example/x?"))
+        self.assertIn("look like a host name", self.c.get("/validator/mev", base_url=BASE).get_data(as_text=True))
+        self.assertEqual(asked, [])
+        # A helper too old to report MEV-Boost.
+        self.status = with_validator(status=3.0)
+        self.assertIn("doesn&#39;t report MEV-Boost", self.c.get("/validator/mev", base_url=BASE).get_data(as_text=True))
+
     def test_builder_block_with_a_sandwich(self):
         self.login()
         builder, pool = "0x" + "b1" * 20, "0x" + "70" * 20
