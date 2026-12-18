@@ -798,6 +798,43 @@ class AppTest(unittest.TestCase):
         self.status = with_validator(status=3.0)
         self.assertIn("doesn&#39;t report MEV-Boost", self.c.get("/validator/mev", base_url=BASE).get_data(as_text=True))
 
+    def test_mev_on_off_buttons(self):
+        self.login()
+        self.addCleanup(setattr, control, "sidecar_ok", control.sidecar_ok)
+        self.addCleanup(setattr, control, "CHECK_PUBKEYS", control.CHECK_PUBKEYS)
+        control.sidecar_ok, control.CHECK_PUBKEYS = (lambda: True), []
+        on = {"enabled": True, "running": True, "relay_ok": True, "beacon_uses": True, "validator_builder": True,
+              "relay": "boost-relay.vouch.run", "min_bid": "2000", "switch_ready": True}
+        off = {"enabled": False, "running": False, "beacon_uses": False, "validator_builder": False,
+               "relay": "boost-relay.vouch.run", "min_bid": "2000", "switch_ready": True}
+        page = lambda: self.c.get("/validator/mev", base_url=BASE).get_data(as_text=True)  # noqa: E731
+        # On: only Switch off. Off: only Switch on. Half on (validator not registering): both.
+        self.status = with_validator(status=3.0, mev=dict(on))
+        html = page(); self.assertIn("/action/mev-off", html); self.assertNotIn("/action/mev-on", html)
+        self.status = with_validator(status=3.0, mev=dict(off))
+        html = page(); self.assertIn("/action/mev-on", html); self.assertNotIn("/action/mev-off", html)
+        self.status = with_validator(status=3.0, mev=dict(on, validator_builder=False))
+        html = page(); self.assertIn("Switch on again", html); self.assertIn("/action/mev-off", html)
+        # Not installed yet: buttons disabled, with the one-time step.
+        self.status = with_validator(status=3.0, mev=dict(off, switch_ready=False))
+        html = page(); self.assertIn("./control/install.sh", html); self.assertIn("disabled", html)
+        # Switching asks for the password; a wrong one sends nothing.
+        self.status = with_validator(status=3.0, mev=dict(on))
+        tok = self.csrf("/validator/mev")
+        html = self.c.post("/action/mev-off", base_url=BASE, data={"csrf": tok}).get_data(as_text=True)
+        self.assertIn('name="password"', html); self.assertIn("doppelganger", html)
+        r = self.c.post("/action/mev-off", base_url=BASE, data={"csrf": tok, "confirmed": "yes", "password": "no"})
+        self.assertEqual(r.status_code, 401); self.assertEqual(self.requests(), [])
+        # Blocked: already on / already off / not installed.
+        for mev, name, why in ((on, "mev-on", "already on"), (off, "mev-off", "already off"),
+                               (dict(off, switch_ready=False), "mev-on", "isn't installed")):
+            self.assertIn(why, control.action_blocked(name, with_validator(status=3.0, mev=dict(mev))))
+        self.assertIsNone(control.action_blocked("mev-off", with_validator(status=3.0, mev=dict(on))))
+        r = self.c.post("/action/mev-off", base_url=BASE, data={"csrf": tok, "confirmed": "yes", "password": PASSWORD})
+        self.assertEqual(r.status_code, 302); self.assertEqual(len(self.requests()), 1)
+        with open(os.path.join(self.req, self.requests()[0])) as fh:
+            self.assertEqual(json.load(fh)["action"], "mev-off")
+
     def test_builder_block_with_a_sandwich(self):
         self.login()
         builder, pool = "0x" + "b1" * 20, "0x" + "70" * 20

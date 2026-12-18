@@ -137,6 +137,34 @@ grep -q 'MEV_BOOST_ENABLED:-0}" == "1"' "${ROOT}/update.sh" && grep -q 'mev/dock
 grep -q 'BEACON_MEV_RELAY' "${ROOT}/common.sh" && pass "BEACON_MEV_RELAY passes through sudo (COMPOSE_ENV_KEYS)" \
   || fail "COMPOSE_ENV_KEYS should include BEACON_MEV_RELAY"
 
+# --- control/mev-switch.sh (root's side of the control page's on/off buttons) -------------
+SW="${ROOT}/control/mev-switch.sh"
+fake="${TMP}/fakerepo"; mkdir -p "${fake}/mev" "${TMP}/req" "${TMP}/out"
+printf '#!/usr/bin/env bash\necho "mev.sh $*"\n[[ "$1" == on ]]\n' > "${fake}/mev/mev.sh"; chmod +x "${fake}/mev/mev.sh"
+sw() { MEV_SWITCH_REQUESTS="${TMP}/req" MEV_SWITCH_RESULTS="${TMP}/out" bash "${SW}" "${fake}" >/dev/null 2>&1; }
+printf 'on 0123456789abcdef\n' > "${TMP}/req/request"; sw
+[[ ! -e "${TMP}/req/request" ]] && grep -q '"id": "0123456789abcdef", "word": "on", "rc": 0' "${TMP}/out/result.json" \
+  && grep -qx 'mev.sh on --yes' "${TMP}/out/0123456789abcdef.log" \
+  && pass "mev-switch.sh runs mev.sh on --yes and records the result" || fail "mev-switch.sh did not run 'on' as asked"
+printf 'off fedcba9876543210\n' > "${TMP}/req/request"; sw
+grep -q '"word": "off", "rc": 1' "${TMP}/out/result.json" && pass "mev-switch.sh records a failing run" || fail "mev-switch.sh should record mev.sh's exit code"
+for bad in 'on; rm -rf /' 'on 0123' 'restart 0123456789abcdef' 'on 0123456789abcdef extra' '--yes 0123456789abcdef'; do
+  cp "${TMP}/out/result.json" "${TMP}/before.json"
+  printf '%s\n' "${bad}" > "${TMP}/req/request"; sw
+  cmp -s "${TMP}/out/result.json" "${TMP}/before.json" && [[ ! -e "${TMP}/req/request" ]] \
+    && pass "mev-switch.sh ignores (and removes) the request '${bad}'" || fail "mev-switch.sh acted on '${bad}'"
+done
+echo 'on 0123456789abcdef' > "${TMP}/target"; ln -s "${TMP}/target" "${TMP}/req/request"; cp "${TMP}/out/result.json" "${TMP}/before.json"; sw
+cmp -s "${TMP}/out/result.json" "${TMP}/before.json" && [[ -e "${TMP}/target" && ! -L "${TMP}/req/request" ]] \
+  && pass "mev-switch.sh never follows a link in the request folder (removes the link, keeps its target)" \
+  || fail "mev-switch.sh followed or kept a symlinked request"
+grep -q '^User=root$' "${ROOT}/control/systemd/node-control-mev.service" \
+  && grep -q '^ExecStart=/usr/local/lib/pulsechain-rpc-node/node-control-mev.sh @REPO@$' "${ROOT}/control/systemd/node-control-mev.service" \
+  && grep -q '^PathExists=/var/lib/node-control/mev-request/request$' "${ROOT}/control/systemd/node-control-mev.path" \
+  && grep -q 'install -m 0755 -o root -g root "${CONTROL_DIR}/mev-switch.sh" /usr/local/lib/pulsechain-rpc-node/node-control-mev.sh' "${ROOT}/control/install.sh" \
+  && grep -q 'install -d -m 0755 -o root -g root "${CONTROL_VAR}/mev-result"' "${ROOT}/control/install.sh" \
+  && pass "root unit runs a root-owned copy; results folder is root's" || fail "node-control-mev units / install.sh copy are not as expected"
+
 if [[ "${FAILED}" -ne 0 ]]; then
   echo "One or more MEV-Boost checks failed." >&2
   exit 1

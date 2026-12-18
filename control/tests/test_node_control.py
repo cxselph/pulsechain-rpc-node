@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -205,6 +206,9 @@ class NodeControlTest(unittest.TestCase):
         self.assertTrue(areas["node"]); self.assertEqual(manual, [])
         areas, manual = nc.classify(["mev/lib.sh", "mev/mev.sh"])
         self.assertTrue(areas["node"]); self.assertEqual(manual, [])
+        # The root switch is a copy installed by control/install.sh.
+        areas, manual = nc.classify(["control/mev-switch.sh"])
+        self.assertFalse(any(areas.values())); self.assertEqual(manual, ["./control/install.sh"])
         # node-logs.py re-executes itself; it must not trigger a page rebuild.
         areas, manual = nc.classify(["control/node-logs.py"])
         self.assertFalse(any(areas.values())); self.assertEqual(manual, [])
@@ -266,6 +270,50 @@ class NodeControlTest(unittest.TestCase):
                          (True, True, True, False, True))
         self.assertEqual((m["relay"], m["min_bid"]), ("relay.example", "5000"))
         self.assertIn("mev", nc.refresh(fetch=False))
+
+    def test_mev_switch_through_root_service(self):
+        import threading
+        req_dir, out_dir = os.path.join(self.tmp, "mev-request"), os.path.join(self.tmp, "mev-result")
+        orig = (nc.MEV_REQ_DIR, nc.MEV_OUT_DIR, nc.MEV_WAIT, nc.MEV_POLL)
+        self.addCleanup(lambda: setattr(nc, "MEV_REQ_DIR", orig[0]) or setattr(nc, "MEV_OUT_DIR", orig[1])
+                        or setattr(nc, "MEV_WAIT", orig[2]) or setattr(nc, "MEV_POLL", orig[3]))
+        nc.MEV_REQ_DIR, nc.MEV_OUT_DIR, nc.MEV_WAIT, nc.MEV_POLL = req_dir, out_dir, 5, 0.05
+        # Not installed: fails at once with the fix.
+        ok, summary = nc.act_mev("on")([])
+        self.assertFalse(ok); self.assertIn("./control/install.sh", summary)
+        self.assertFalse(nc.mev_status({})["switch_ready"])
+        os.makedirs(req_dir); os.makedirs(out_dir)
+        self.assertTrue(nc.mev_status({})["switch_ready"])
+
+        def fake_root(rc, seen):
+            """Plays node-control-mev.service: take the request, write the log and result."""
+            path = os.path.join(req_dir, "request")
+            for _ in range(200):
+                if os.path.exists(path):
+                    word, rid = open(path).read().split()
+                    os.remove(path)
+                    seen.append(word)
+                    with open(os.path.join(out_dir, f"{rid}.log"), "w") as fh:
+                        fh.write(f"MEV-Boost is {word}.\n")
+                    with open(os.path.join(out_dir, "result.json"), "w") as fh:
+                        json.dump({"id": rid, "word": word, "rc": rc}, fh)
+                    return
+                time.sleep(0.02)
+
+        for word, rc in (("on", 0), ("off", 0), ("on", 1)):
+            seen, log = [], []
+            t = threading.Thread(target=fake_root, args=(rc, seen)); t.start()
+            ok, summary = nc.act_mev(word)(log)
+            t.join()
+            self.assertEqual(seen, [word])
+            self.assertEqual(ok, rc == 0, summary)
+            self.assertIn(f"MEV-Boost is {word}.", "\n".join(log))
+            self.assertIn("FAILED" if rc else ("switched " + word), summary)
+        # Nobody answers: gives up and withdraws the request so it can't run later.
+        nc.MEV_WAIT = 0.3
+        ok, summary = nc.act_mev("off")([])
+        self.assertFalse(ok); self.assertIn("no answer", summary)
+        self.assertFalse(os.path.exists(os.path.join(req_dir, "request")))
 
     def test_container_status_survives_a_missing_container(self):
         # docker inspect prints the containers it found, then an error for the rest.

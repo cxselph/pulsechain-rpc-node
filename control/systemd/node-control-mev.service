@@ -1,0 +1,19 @@
+[Unit]
+Description=Switch MEV-Boost on or off for the control page (pulsechain-rpc-node)
+After=docker.service
+
+[Service]
+# Root: mev/mev.sh writes validator/.env and ${DATA_DIR}/mev and restarts the
+# validator through its root-only start checks. The script it runs is a
+# root-owned copy (install.sh) that accepts only "on <id>" / "off <id>".
+Type=oneshot
+User=root
+ExecStart=/usr/local/lib/pulsechain-rpc-node/node-control-mev.sh @REPO@
+# Prysm may take up to 5 min to stop, then the validator up to 2 min.
+TimeoutStartSec=20min
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes

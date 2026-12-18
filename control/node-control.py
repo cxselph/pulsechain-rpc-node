@@ -69,6 +69,8 @@ ACTIONS = {
     "start-node": "Start the node (go-pulse + Prysm)",
     "stop-validator": "Stop the validator",
     "start-validator": "Start the validator",
+    "mev-on": "Switch MEV-Boost on",
+    "mev-off": "Switch MEV-Boost off",
 }
 
 
@@ -190,7 +192,7 @@ def classify(paths):
             # Never restarted automatically: a restart costs a doppelganger wait,
             # and its checks need root. Only matters once it's switched on.
             manual.append("sudo ./validator/restart.sh (only if the validator is switched on)")
-        elif p.startswith("control/systemd/") or p == "control/install.sh":
+        elif p.startswith("control/systemd/") or p in ("control/install.sh", "control/mev-switch.sh"):
             manual.append("./control/install.sh")
         elif p.startswith("control/") and p not in ("control/node-control.py", "control/node-logs.py"):
             areas["control"] = True
@@ -345,6 +347,12 @@ def validator_status():
 
 
 MEV_STATUS_URL = os.environ.get("NODE_CONTROL_MEV_URL", "http://127.0.0.1:18550/eth/v1/builder/status")
+# MEV-Boost on/off: this helper (not root) leaves "on <id>" / "off <id>" here; root's
+# node-control-mev.service (control/mev-switch.sh) runs mev/mev.sh and writes the result.
+MEV_REQ_DIR = os.environ.get("NODE_CONTROL_MEV_REQUESTS", "/var/lib/node-control/mev-request")
+MEV_OUT_DIR = os.environ.get("NODE_CONTROL_MEV_RESULTS", "/var/lib/node-control/mev-result")
+MEV_WAIT = int(os.environ.get("NODE_CONTROL_MEV_WAIT", "1200"))  # Prysm's 5 min stop + validator + slack
+MEV_POLL = 2
 MEV_DEFAULT_RELAY = "boost-relay.vouch.run"
 
 
@@ -365,7 +373,8 @@ def mev_status(containers):
             "relay": relay.rsplit("@", 1)[-1] if relay else MEV_DEFAULT_RELAY,
             "min_bid": env_value(env, "MEV_BOOST_MIN_BID") or "2000",
             "running": bool((containers.get("pulse-mev-boost") or {}).get("running")),
-            "beacon_uses": False, "validator_builder": False, "relay_ok": None}
+            "beacon_uses": False, "validator_builder": False, "relay_ok": None,
+            "switch_ready": os.path.isdir(MEV_REQ_DIR) and os.access(MEV_REQ_DIR, os.W_OK)}
     if info["running"]:
         info["relay_ok"] = mev_relay_ok()
     rc, out = run(["docker", "inspect", "-f", "{{range .Args}}{{println .}}{{end}}", "pulse-beacon"], timeout=30)
@@ -579,6 +588,45 @@ def act_start_validator(log):
                      else "start FAILED (see log)")
 
 
+def act_mev(word):
+    """Ask root's node-control-mev.service to run mev/mev.sh on|off, and wait for it."""
+    def action(log):
+        if not (os.path.isdir(MEV_REQ_DIR) and os.access(MEV_REQ_DIR, os.W_OK)):
+            return False, "the MEV-Boost switch isn't installed yet: run ./control/install.sh once over SSH"
+        rid = uuid.uuid4().hex[:16]
+        req = os.path.join(MEV_REQ_DIR, "request")
+        tmp = os.path.join(MEV_REQ_DIR, f".request.{rid}")
+        with open(tmp, "w") as fh:
+            fh.write(f"{word} {rid}\n")
+        os.replace(tmp, req)
+        log.append(f"asked root's node-control-mev.service to run: ./mev/mev.sh {word} --yes (request {rid})")
+        deadline = time.time() + MEV_WAIT
+        result = None
+        while time.time() < deadline:
+            r = read_json(os.path.join(MEV_OUT_DIR, "result.json"), {}) or {}
+            if r.get("id") == rid:
+                result = r
+                break
+            time.sleep(MEV_POLL)
+        if result is None:
+            try:
+                os.remove(req)  # don't let it run later, unexpectedly
+            except FileNotFoundError:
+                pass
+            return False, (f"MEV-Boost {word}: no answer from node-control-mev.service in {MEV_WAIT // 60} min "
+                           "(check: systemctl status node-control-mev.path)")
+        try:
+            with open(os.path.join(MEV_OUT_DIR, f"{rid}.log")) as fh:
+                log.append(f"$ ./mev/mev.sh {word} --yes\n" + fh.read())
+        except OSError:
+            pass
+        if result.get("rc") != 0:
+            return False, f"MEV-Boost {word} FAILED (see log)"
+        return True, ("MEV-Boost switched on: doppelganger wait of 2-3 epochs before the validator signs" if word == "on"
+                      else "MEV-Boost switched off: blocks are built here again; doppelganger wait of 2-3 epochs")
+    return action
+
+
 HANDLERS = {
     "restart-node": act_restart([]),
     "restart-geth": act_restart(["geth"]),
@@ -590,6 +638,8 @@ HANDLERS = {
     "start-node": act_start,
     "stop-validator": act_stop_validator,
     "start-validator": act_start_validator,
+    "mev-on": act_mev("on"),
+    "mev-off": act_mev("off"),
 }
 assert set(HANDLERS) == set(ACTIONS)
 

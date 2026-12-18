@@ -48,6 +48,9 @@ $SUDO install -d -m 0755 -o "${OWNER}" -g "${OWNER_GROUP}" "${CONTROL_VAR}" "${C
 # ${OWNER} through the group (setgid keeps new files in ${OWNER_GROUP}).
 $SUDO install -d -m 2770 -o "${CONTROL_UID}" -g "${OWNER_GROUP}" "${CONTROL_VAR}/requests"
 $SUDO install -d -m 0755 "${DATA_DIR}/control"
+# MEV-Boost on/off from the page: ${OWNER} leaves the request, root writes the result.
+$SUDO install -d -m 0700 -o "${OWNER}" -g "${OWNER_GROUP}" "${CONTROL_VAR}/mev-request"
+$SUDO install -d -m 0755 -o root -g root "${CONTROL_VAR}/mev-result"
 ok "Directories ready"
 
 # --- 3. node-control helper (systemd, runs as ${OWNER}) ------------------------
@@ -57,8 +60,16 @@ for unit in node-control.path node-control.service node-control-refresh.service 
     "${CONTROL_DIR}/systemd/${unit}" | $SUDO tee "/etc/systemd/system/${unit}" >/dev/null
   $SUDO chmod 0644 "/etc/systemd/system/${unit}"
 done
+# MEV-Boost on/off (root): a root-owned copy of control/mev-switch.sh, which only
+# runs mev/mev.sh on|off --yes for a well-formed request.
+$SUDO install -d -m 0755 /usr/local/lib/pulsechain-rpc-node
+$SUDO install -m 0755 -o root -g root "${CONTROL_DIR}/mev-switch.sh" /usr/local/lib/pulsechain-rpc-node/node-control-mev.sh
+for unit in node-control-mev.path node-control-mev.service; do
+  sed -e "s|@REPO@|${REPO_DIR}|g" "${CONTROL_DIR}/systemd/${unit}" | $SUDO tee "/etc/systemd/system/${unit}" >/dev/null
+  $SUDO chmod 0644 "/etc/systemd/system/${unit}"
+done
 $SUDO systemctl daemon-reload
-$SUDO systemctl enable --now node-control.path node-control-refresh.timer node-control-watchdog.timer node-control-logs.service >/dev/null
+$SUDO systemctl enable --now node-control.path node-control-mev.path node-control-refresh.timer node-control-watchdog.timer node-control-logs.service >/dev/null
 $SUDO systemctl restart node-control-logs.service  # pick up unit changes on a re-run
 info "Collecting status (git fetch, containers, Debian updates)..."
 $SUDO systemctl start node-control-refresh.service || warn "First status refresh failed: journalctl -u node-control-refresh"
