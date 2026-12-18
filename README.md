@@ -441,6 +441,26 @@ Monitoring (dashboard and alerts) is described under "Optional: monitoring" abov
 
 `./stop.sh` stops the validator before the node, and `./start.sh` brings it back after the node if it was running. A validator stopped on its own (`./validator/stop.sh` or the control page) stays down until `./validator/resume.sh`. When an update changes `validator/`, Apply update lists `sudo ./validator/restart.sh` as a manual step instead of restarting it, because every restart costs a doppelganger wait.
 
+## Optional: MEV-Boost (off by default)
+
+`mev/` adds an [MEV-Boost](https://github.com/Vouchrun/mev-boost) sidecar as its own Compose project (`pulse-mev`). With it on, when the validator proposes, the beacon asks a relay for a block from outside builders and proposes that one if it pays more than building locally (Prysm's default: more than 10% more). Otherwise, or if the relay doesn't answer in time, the block is built locally as before. **Nothing runs until `sudo ./mev/mev.sh on`.**
+
+- **What it changes:** who builds the block on your proposals, not how often you propose. Builders' payments go to your `FEE_RECIPIENT` as the block's last transaction; the block's own fee recipient is the builder.
+- **What you take on:** trust in the relay (it hides the block until you've signed its header; if it then withholds the block, the slot is missed), a small extra missed-slot risk, and builder blocks you can't inspect before signing, which may include sandwich trades against other users. Prysm's circuit breakers (3 missed slots in a row, or 5 in an epoch) fall back to local building.
+- **Image:** Vouch's PulseChain build of mev-boost v1.12, pinned by commit tag and digest (`mev/docker-compose.yml`, `MEV_BOOST_IMAGE_PINNED` in `mev/lib.sh`). Upstream mev-boost can't count PulseChain's 10-second slots; the fork adds a `-pulsechain` switch, a Capella default and a relay keep-alive. The weekly upstream check reports new commits on the fork's `pulse` branch.
+- **Relay:** Vouch's (`boost-relay.vouch.run`) by default, with its BLS key in the URL; MEV-Boost drops any bid not signed by that key. Another relay: `MEV_BOOST_RELAY` in `.env`. Minimum bid: `MEV_BOOST_MIN_BID` (PLS, default 2000).
+- **Gas limit:** the validator always asks builders for 45M (`--suggested-gas-limit`, `VALIDATOR_GAS_LIMIT` in `validator/.env`). prysm-pulse's default is 30M, which would pull the network's limit down.
+- **Listens on** `127.0.0.1:18550` (builder API) and `127.0.0.1:18551` (metrics) only. No ports to open.
+
+| Step | Command |
+|---|---|
+| Switch on | `sudo ./mev/mev.sh on` (checks the relay answers first; recreates the beacon and the validator) |
+| Where it stands | `./mev/mev.sh status` |
+| Switch off | `sudo ./mev/mev.sh off` (local building again; recreates the beacon and the validator) |
+| Is the validator registered with the relay? | `curl -s "https://boost-relay.vouch.run/relay/v1/data/validator_registration?pubkey=<pubkey>"` |
+
+Switching either way recreates the beacon (about a minute; go-pulse keeps running) and the validator, which then waits 2–3 epochs before signing (doppelganger protection). Do it in a quiet hour, not right before a known proposal. While it's on, `./update.sh` (Apply update) also updates the sidecar when its pin changes.
+
 ## Dependency updates
 
 Nothing upstream reaches the node without review:
@@ -680,12 +700,14 @@ pulsechain-rpc-node/
 │   ├── test_proxy.sh
 │   ├── test_control.sh
 │   ├── test_tailscale.sh
-│   └── test_validator.sh
+│   ├── test_validator.sh
+│   └── test_mev.sh
 ├── monitoring/               # optional Grafana + Prometheus stack (see above)
 ├── proxy/                    # optional HTTPS front end (Caddy)
 ├── control/                  # optional control page + node-control helper
 ├── tailscale/                # optional access over Tailscale (one-name DNS)
 ├── validator/                # optional validator client, off by default
+├── mev/                      # optional MEV-Boost sidecar, off by default
 ```
 
 ---
