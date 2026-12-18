@@ -15,6 +15,29 @@
 
 {% if r.reported %}
 <section class="card">
+  {% set fully_on = m.enabled and m.running and m.beacon_uses and m.validator_builder %}
+  {% set partly = m.enabled or m.running or m.beacon_uses or m.validator_builder %}
+  <div class="actions">
+    {% if not fully_on %}
+    <form method="post" action="{{ url_for('action', name='mev-on') }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="primary" {{ 'disabled' if busy or not m.switch_ready }}>{{ 'Switch on again' if partly else 'Switch on' }}</button>
+    </form>
+    {% endif %}
+    {% if partly %}
+    <form method="post" action="{{ url_for('action', name='mev-off') }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="danger" {{ 'disabled' if busy or not m.switch_ready }}>Switch off</button>
+    </form>
+    {% endif %}
+  </div>
+  {% if not m.switch_ready %}<p class="hint">The on/off buttons need a one-time <code>./control/install.sh</code> over SSH (it installs the small root service that runs <code>mev.sh</code>). Until then: <code>sudo ./mev/mev.sh on</code> / <code>off</code>.</p>
+  {% else %}<p class="hint">Asks for your password, then runs the same <code>mev.sh on</code> / <code>off</code> as over SSH. Each costs a minute of Prysm restart and a 2-3 epoch doppelganger wait. Progress shows on the main page under Recent actions.</p>{% endif %}
+</section>
+{% endif %}
+
+{% if r.reported %}
+<section class="card">
   <h2>Setup</h2>
   <dl>
     <dt>Switched on</dt><dd>{{ 'yes' if m.enabled else 'no' }}</dd>

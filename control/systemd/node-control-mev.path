@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch for MEV-Boost on/off requests from the control page (pulsechain-rpc-node)
+
+[Path]
+PathExists=/var/lib/node-control/mev-request/request
+MakeDirectory=no
+
+[Install]
+WantedBy=paths.target

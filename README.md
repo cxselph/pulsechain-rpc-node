@@ -459,6 +459,7 @@ Monitoring (dashboard and alerts) is described under "Optional: monitoring" abov
 | Switch on | `sudo ./mev/mev.sh on` (checks the relay answers first; recreates the beacon and the validator) |
 | Where it stands | `./mev/mev.sh status` |
 | Switch off | `sudo ./mev/mev.sh off` (local building again; recreates the beacon and the validator) |
+| Switch on/off from the control page | Check MEV-Boost → **Switch on** / **Switch off** (asks for the password; same as `mev.sh on`/`off`). Needs `./control/install.sh` once, which installs `node-control-mev.path`/`.service`: a root service that only runs `mev/mev.sh on\|off --yes` for a request the helper leaves in `/var/lib/node-control/mev-request` |
 | Is the validator registered with the relay? | `curl -s "https://boost-relay.vouch.run/relay/v1/data/validator_registration?pubkey=<pubkey>"` |
 
 Switching either way recreates the beacon (about a minute; go-pulse keeps running) and the validator, which then waits 2–3 epochs before signing (doppelganger protection). Do it in a quiet hour, not right before a known proposal. While it's on, `./update.sh` (Apply update) also updates the sidecar when its pin changes.

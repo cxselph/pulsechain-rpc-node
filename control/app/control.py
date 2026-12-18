@@ -70,10 +70,19 @@ ACTIONS = {
     "start-validator": ("Start the validator",
                         "Starts the validator client again. Doppelganger protection makes it wait 2-3 epochs "
                         "(about 10-16 minutes) before it signs."),
+    "mev-on": ("Switch MEV-Boost on",
+               "Starts the MEV-Boost sidecar and checks the relay answers (if it doesn't, nothing changes). Then Prysm "
+               "restarts (about a minute; go-pulse keeps running) and the validator restarts and waits 2-3 epochs "
+               "(about 10-16 minutes, doppelganger protection) before it signs again: a few attestations are missed. Proposals then take a "
+               "builder's block through the relay when it pays more than building here."),
+    "mev-off": ("Switch MEV-Boost off",
+                "Prysm stops using the relay and builds every block here again (about a minute's restart; go-pulse "
+                "keeps running), the validator restarts and waits 2-3 epochs (about 10-16 minutes, doppelganger protection) before it signs "
+                "again, and the sidecar stops. Use it if the relay misbehaves; switch back on any time."),
 }
 
 # Actions that ask for the control page password again on the confirm screen.
-REAUTH_ACTIONS = {"stop-node", "stop-validator"}
+REAUTH_ACTIONS = {"stop-node", "stop-validator", "mev-on", "mev-off"}
 # What can still run while the node is stopped on purpose.
 WHILE_STOPPED = {"start-node", "check-updates"}
 
@@ -354,7 +363,8 @@ def create_app(config=None):
 
     @app.get("/validator/mev")
     def validator_mev():
-        return render_template("mev_check.html", r=mev_check(collect_status()))
+        s = collect_status()
+        return render_template("mev_check.html", r=mev_check(s), busy=bool(s.get("running") or s.get("queued")))
 
     @app.get("/validator/proposals")
     def validator_proposals():
@@ -1142,6 +1152,17 @@ def action_blocked(name, s):
             return "The validator is already stopped."
         if name == "start-validator" and v.get("running"):
             return "The validator is already running."
+    if name in ("mev-on", "mev-off"):
+        m = s["helper"].get("mev")
+        if m is None:
+            return "The node-control helper doesn't report MEV-Boost yet. Apply update first."
+        if not m.get("switch_ready"):
+            return "The MEV-Boost switch isn't installed yet. Run ./control/install.sh once over SSH."
+        fully_on = m.get("enabled") and m.get("running") and m.get("beacon_uses") and m.get("validator_builder")
+        if name == "mev-on" and fully_on:
+            return "MEV-Boost is already on."
+        if name == "mev-off" and not (m.get("enabled") or m.get("running") or m.get("beacon_uses") or m.get("validator_builder")):
+            return "MEV-Boost is already off."
     if name == "apply-update":
         if not repo.get("behind"):
             return "Already up to date. Use Check for updates first."
