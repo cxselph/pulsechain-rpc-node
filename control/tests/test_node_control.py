@@ -251,17 +251,19 @@ class NodeControlTest(unittest.TestCase):
     def test_mev_status(self):
         # Off: no settings, no sidecar, beacon without a relay (fake docker inspect fails).
         m = nc.mev_status({})
-        self.assertEqual((m["enabled"], m["running"], m["beacon_uses"], m["relay_ok"]), (False, False, False, None))
+        self.assertEqual((m["enabled"], m["running"], m["beacon_uses"], m["relay_ok"], m["validator_builder"]),
+                         (False, False, False, None, False))
         self.assertEqual((m["relay"], m["min_bid"]), ("boost-relay.vouch.run", "2000"))
         # On: .env says so, the sidecar runs, the beacon was started with the relay flag.
         self.write(".env", "MEV_BOOST_ENABLED=1\nMEV_BOOST_MIN_BID=5000\n"
                    "MEV_BOOST_RELAY=https://0xabc@relay.example\n", root=self.repo)
         bindir = os.path.dirname(shutil.which("docker"))
         with open(os.path.join(bindir, "docker"), "w") as fh:
-            fh.write('#!/bin/sh\nprintf -- "--pulsechain\\n--http-mev-relay=http://127.0.0.1:18550\\n"\n')
+            fh.write('#!/bin/sh\nprintf -- "--pulsechain\\n--http-mev-relay=http://127.0.0.1:18550\\n--enable-builder=true\\n"\n')
         nc.MEV_STATUS_URL = "http://127.0.0.1:9/nothing-listens-here"
         m = nc.mev_status({"pulse-mev-boost": {"running": True}})
-        self.assertEqual((m["enabled"], m["running"], m["beacon_uses"], m["relay_ok"]), (True, True, True, False))
+        self.assertEqual((m["enabled"], m["running"], m["beacon_uses"], m["relay_ok"], m["validator_builder"]),
+                         (True, True, True, False, True))
         self.assertEqual((m["relay"], m["min_bid"]), ("relay.example", "5000"))
         self.assertIn("mev", nc.refresh(fetch=False))
 
