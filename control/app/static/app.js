@@ -1,7 +1,8 @@
 // Refresh the status block in place: every 15 s, every 3 s while an action runs.
 (function () {
+  // The main page's status block and the Block proposals page; other pages' #status has no data-src.
   const box = document.getElementById("status");
-  if (!box) return;
+  if (!box || !box.dataset.src) return;
   let timer = null;
   function schedule() {
     clearTimeout(timer);

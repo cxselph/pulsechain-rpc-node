@@ -101,6 +101,7 @@ class AppTest(unittest.TestCase):
         self.assertEqual(r.status_code, 302); self.assertIn("/login", r.location)
         self.assertEqual(self.c.get("/api/status", base_url=BASE).status_code, 401)
         self.assertEqual(self.c.get("/fragment/status", base_url=BASE).status_code, 401)
+        self.assertEqual(self.c.get("/fragment/proposals", base_url=BASE).status_code, 401)
 
     def test_home_screen_files_are_public(self):
         for path, ctype in (("/favicon.ico", "image/vnd.microsoft.icon"),
@@ -587,6 +588,19 @@ class AppTest(unittest.TestCase):
         html = self.c.get("/validator/proposals", base_url=BASE).get_data(as_text=True)
         self.assertIn("25,000,000", html); self.assertIn("no block at this slot", html)
         self.assertIn("101–109", html); self.assertIn("50%", html)
+        self.assertIn('data-src="/fragment/proposals"', html)  # refreshes itself (app.js)
+
+    def test_proposals_page_refresh_shows_new_duty(self):
+        self.login()
+        self.write_proposals([self.proposed(3210, 25_000_000)])
+        html = self.c.get("/fragment/proposals", base_url=BASE).get_data(as_text=True)
+        self.assertIn("25,000,000", html); self.assertNotIn("Scheduled", html)
+        self.assertNotIn("<h1>", html); self.assertIn("refreshes on its own", html)  # the block only, not the page
+        # The watchdog finds a duty after the page was opened: the next refresh shows it.
+        self.write_proposals([self.proposed(3210, 25_000_000)],
+                             upcoming=[{"slot": 9999, "pubkey": "0x" + "ab" * 48, "time": int(time.time()) + 300}])
+        html = self.c.get("/fragment/proposals", base_url=BASE).get_data(as_text=True)
+        self.assertIn("Scheduled", html); self.assertIn("slot 9,999", html)
 
     # --- earnings ----------------------------------------------------------------------
     def write_earnings(self, **data):
