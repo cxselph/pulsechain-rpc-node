@@ -139,6 +139,12 @@ for s in start restart enable disable import-keys export-slashing import-slashin
     [[ "${out}" == *"sudo"* ]] && pass "${s}.sh refuses without root" || fail "${s}.sh failed without mentioning sudo: ${out}"
   fi
 done
+# import-keys.sh --live: adds a new key to a running validator without a restart, and says so.
+grep -q 'live=1' "${VAL}/import-keys.sh" && grep -q 'Reloaded validator keys into keymanager' "${VAL}/import-keys.sh" \
+  && pass "import-keys.sh --live waits for Prysm's key reload" || fail "import-keys.sh should support --live and check for the reload log line"
+awk '/val_running; then/{r=NR} /live}" -ne 1/{l=NR} END{exit !(r && l && l > r)}' "${VAL}/import-keys.sh" \
+  && pass "import-keys.sh still refuses a running validator without --live" || fail "import-keys.sh must refuse a running validator unless --live"
+grep -q -- '--live' "${VAL}/RUNBOOK.md" && pass "runbook documents --live" || fail "RUNBOOK.md should document import-keys.sh --live"
 grep -q '^val_stop$' "${ROOT}/stop.sh" && pass "stop.sh stops the validator before the node" || fail "stop.sh should call val_stop"
 awk '/val_stop/{v=NR} /run_compose down/{d=NR} END{exit !(v && d && v < d)}' "${ROOT}/stop.sh" \
   && pass "stop.sh: validator first, then the node" || fail "stop.sh must stop the validator before compose down"
