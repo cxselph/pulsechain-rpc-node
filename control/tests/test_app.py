@@ -758,7 +758,7 @@ class AppTest(unittest.TestCase):
         self.assertTrue(control.fmt_until(now + 35 * 60 + 10, now).endswith("in 35 min"))
         self.assertEqual(control.fmt_until(None, now), "—")
 
-    def test_card_next_sweep_info_tip_and_pair_layout(self):
+    def test_card_next_sweep_info_tip_and_layout(self):
         self.login()
         now = int(time.time())
         g, gap = 10**9, 28_200
@@ -766,14 +766,27 @@ class AppTest(unittest.TestCase):
         self.write_earnings(caught_up=True, activation_time=now - 10 * 86400, as_of=now, principal_gwei=str(32_000_000 * g),
                             earned_gwei=str(73_000 * g), withdrawn_gwei=str(71_000 * g), withdrawal_count=6,
                             withdrawals=ws, samples=[])
+        gen = datetime.fromtimestamp(now - 120).astimezone().isoformat(timespec="seconds")
+        self.write_report(self.REPORT.format(gen=gen), age=60)
         self.status = with_validator(status=3.0)
+        self.status["host"] = control.host_report()  # collect_status() is faked here
         self.assertEqual(self.status["validator"]["earnings"]["next_sweep"], ws[-1]["time"] + gap)
         html = self.c.get("/", base_url=BASE).get_data(as_text=True)
         self.assertIn("<dt>Next sweep</dt>", html); self.assertRegex(html, r"in 6 h (49|50) min")
         self.assertIn('data-tip="Rewards = balance minus the 32M principal', html)
         self.assertNotIn('<p class="hint">Rewards =', html)  # the explanation lives in the tip now
-        self.assertIn('<div class="grid pair">', html)
-        self.assertLess(html.index('id="validator"'), html.index('</div>', html.index('<div class="grid pair">')))
+        # Host sits in the top grid after Uptime; the Validator card follows the grid on its own.
+        grid = html.index('<div class="grid overview">')
+        depth = 0
+        for m in re.finditer(r"<(/?)div\b", html[grid:]):
+            depth += -1 if m.group(1) else 1
+            if depth == 0:
+                end = grid + m.start()
+                break
+        self.assertLess(html.index('id="uptime"'), html.index('id="host"'))
+        self.assertLess(html.index('id="host"'), end)
+        self.assertGreater(html.index('id="validator"'), end)
+        self.assertNotIn("grid pair", html)
 
     def two_key_earnings(self, act2_days=3, samples=True):
         """#1 active 10 days at 7,300/day, #2 active act2_days at 7,200/day, both partly withdrawn."""

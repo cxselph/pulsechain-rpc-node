@@ -26,11 +26,16 @@ h2 { font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.04em; colo
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; margin-bottom: 14px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 14px; }
 .grid .card { margin-bottom: 0; }
-/* Overview grid: at most 3 columns, so Uptime (2 wide, next to Version) always fills its row */
-.grid.overview { grid-template-columns: repeat(auto-fit, minmax(max(280px, calc((100% - 28px) / 3)), 1fr)); }
 @media (min-width: 640px) { .grid .span2 { grid-column: span 2; } }
-/* Validator and Host side by side when there's room; each card keeps its own height */
-.grid.pair { grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); align-items: start; }
+/* Overview grid: the cards keep about the same size at every width. Full screen: Sync, Network,
+   Disk, Version in one row, then Uptime and Host side by side (2 columns each), then the
+   Validator card below. Half screen: 3 across, Host on its own row. Phones: stacked. */
+.grid.overview { grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 640px) { .grid.overview { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 900px) { .grid.overview { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+                            .grid.overview .host { grid-column: span 3; } }
+@media (min-width: 1200px) { .grid.overview { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+                             .grid.overview .host { grid-column: span 2; } }
 .narrow { max-width: 460px; margin: 40px auto; }
 .banner { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; padding: 14px 16px; border-radius: 12px; margin-bottom: 14px; border: 1px solid var(--line); }
 .banner.green { background: var(--green-bg); } .banner.green strong { color: var(--good); }
