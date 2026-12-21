@@ -137,6 +137,16 @@ VALIDATOR_QUERIES = {
     "target_24h": "avg(avg_over_time(validator_correctly_voted_target[24h]))",
     "attested_24h": "sum(increase(validator_successful_attestations[24h]))",
 }
+# Per-key numbers for the card's table once there's more than one validator. Prysm labels
+# every validator_* series with the full public key (validator/client/metrics.go).
+VALIDATOR_KEY_QUERIES = {
+    "status": "validator_statuses",
+    "balance": "validator_balance",
+    "last_attested": "validator_last_attested_slot",
+    "target_24h": "avg_over_time(validator_correctly_voted_target[24h])",
+}
+CURRENT_SLOT_QUERY = ("floor((time() - max(pulse_cl_genesis_time_seconds)) / max(pulse_cl_seconds_per_slot))"
+                      " or max(pulse_cl_head_slot)")
 VALIDATOR_STATUS = {0: "Unknown", 1: "Deposited", 2: "Pending", 3: "Active", 4: "Exiting", 5: "Slashing",
                     6: "Exited", 7: "Invalid", 8: "Partially deposited"}
 # Doppelganger protection waits 2-3 epochs (32 slots x 10 s) after each start.
@@ -532,6 +542,7 @@ def readiness():
 
 
 _validator_cache = {"at": 0.0, "data": None}
+_validator_keys_cache = {"at": 0.0, "data": None}
 
 
 def validator_metrics():
@@ -546,6 +557,54 @@ def validator_metrics():
         data = {}
     _validator_cache.update(at=time.time(), data=data)
     return data
+
+
+def prom_by_pubkey(expr):
+    """{pubkey: value} from an instant query whose series carry a pubkey label."""
+    q = urllib.request.quote(expr)
+    res = _get_json(f"{PROM_URL}/api/v1/query?query={q}")["data"]["result"]
+    return {r["metric"]["pubkey"].lower(): float(r["value"][1]) for r in res if r.get("metric", {}).get("pubkey")}
+
+
+def validator_key_rows():
+    """One row per validator key (status, balance, last attestation, target votes), in
+    VALIDATOR_PUBKEYS order, then any other key the client reports. [] when Prometheus
+    doesn't answer. Cached 60 s."""
+    if _validator_keys_cache["data"] is not None and time.time() - _validator_keys_cache["at"] < 60:
+        return _validator_keys_cache["data"]
+    try:
+        found = {key: prom_by_pubkey(expr) for key, expr in VALIDATOR_KEY_QUERIES.items()}
+        current = prom_scalar(CURRENT_SLOT_QUERY)
+    except Exception:  # noqa: BLE001 - monitoring not installed or not answering
+        found, current = {}, None
+    keys = list(CHECK_PUBKEYS) + sorted({k for vals in found.values() for k in vals} - set(CHECK_PUBKEYS))
+    known = (read_json(os.path.join(STATE_DIR, "earnings.json"), {}) or {}).get("validators") or {}
+    rows = []
+    for pk in keys:
+        row = {"pubkey": pk, "short": pk[:8] + "…" + pk[-4:], "index": (known.get(pk) or {}).get("index")}
+        for key in VALIDATOR_KEY_QUERIES:
+            row[key] = found.get(key, {}).get(pk)
+        st = row["status"]
+        row["status_text"] = VALIDATOR_STATUS.get(int(st)) if st is not None else None
+        last = row.pop("last_attested")
+        row["lag_slots"] = max(0.0, current - last) if current is not None and last else None
+        if not row["balance"]:
+            row["balance"] = None  # Prysm reports 0 for a key the beacon doesn't know yet
+        rows.append(row)
+    if not found and not current:
+        rows = []
+    _validator_keys_cache.update(at=time.time(), data=rows)
+    return rows
+
+
+def keys_summary(rows):
+    """'2 attesting' or '1 attesting · 1 pending' for the card's headline."""
+    counts = {}
+    for r in rows:
+        name = "attesting" if r["status_text"] == "Active" else (r["status_text"] or "unknown").lower()
+        counts[name] = counts.get(name, 0) + 1
+    order = sorted(counts, key=lambda n: (n != "attesting", n))
+    return " · ".join(f"{counts[n]} {n}" for n in order)
 
 
 def validator_state(s):
@@ -563,6 +622,10 @@ def validator_state(s):
     v["metrics"] = {key: found.get(key) for key in VALIDATOR_QUERIES}
     status = v["metrics"].get("status")
     v["status_text"] = VALIDATOR_STATUS.get(int(status)) if status is not None else None
+    rows = validator_key_rows() if v.get("enabled") else []
+    v["key_rows"] = rows if len(rows) > 1 else []
+    v["keys_summary"] = keys_summary(rows) if v["key_rows"] else None
+    v["keys_all_active"] = bool(v["key_rows"]) and all(r["status_text"] == "Active" for r in v["key_rows"])
     v["mev"] = helper.get("mev")  # None from a helper too old to report it
     v["proposals"] = read_proposals() if v.get("enabled") else None
     v["earnings"] = read_earnings() if v.get("enabled") else None
@@ -1109,6 +1172,12 @@ def health(s):
         problems.append(f"validator is {VALIDATOR_STATUS.get(int(vm['status']), '?').lower()}")
     if v.get("state") == "running" and vm.get("status") == 3 and (vm.get("lag_slots") or 0) > 128:
         problems.append("validator is missing attestations")
+    if v.get("state") == "running":
+        # With several keys the combined numbers hide one key falling behind: check each.
+        for r in v.get("key_rows") or []:
+            if r["status_text"] == "Active" and (r["lag_slots"] or 0) > 128:
+                name = f"#{r['index']}" if r.get("index") is not None else r["short"]
+                problems.append(f"validator {name} is missing attestations")
     if (v.get("proposals") or {}).get("bad_recipient"):
         problems.append("a block the validator proposed paid a different fee recipient")
     if not el.get("up"):

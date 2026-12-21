@@ -135,13 +135,30 @@
   {% else %}
   <p class="big">{% if v.state == 'stopped' %}<span class="bad">Stopped</span>
     {% elif v.state == 'doppelganger' %}Doppelganger wait
+    {% elif v.key_rows %}<span class="{{ 'good' if v.keys_all_active }}">{{ v.key_rows | length }} validators · {{ v.keys_summary }}</span>
     {% elif v.status_text == 'Active' %}<span class="good">Attesting</span>
     {% elif v.status_text %}{{ v.status_text }}{% else %}Running{% endif %}</p>
+  {% if v.key_rows %}
+  <div class="table-scroll"><table class="list keys">
+    <tr><th>Validator</th><th>Status</th><th class="num">Balance</th><th class="num">Last attestation</th><th class="num">Target 24 h</th></tr>
+    {% for r in v.key_rows %}
+    <tr><td><a href="{{ url_for('validator_check', mode='status', pubkey=r.pubkey) }}" title="{{ r.pubkey }}">{{ ('#%d' % r.index) if r.index is not none else r.short }}</a></td>
+      <td class="{{ 'good' if r.status_text == 'Active' else ('bad' if r.status is not none and 4 <= r.status <= 7) }}">{{ r.status_text or '—' }}</td>
+      <td class="num">{{ r.balance | num if r.balance is not none else '—' }}</td>
+      <td class="num {{ 'bad' if r.status_text == 'Active' and r.lag_slots is not none and r.lag_slots > 128 }}">{% if r.status_text != 'Active' or r.lag_slots is none %}—{% elif r.lag_slots < 1 %}this slot{% elif r.lag_slots < 2 %}1 slot ago{% else %}{{ '%d slots ago' % r.lag_slots }}{% endif %}</td>
+      <td class="num">{{ '%.1f%%' % (r.target_24h * 100) if r.target_24h is not none and r.status_text == 'Active' else '—' }}</td></tr>
+    {% endfor %}
+  </table></div>
+  {% endif %}
   <dl>
+    {% if v.key_rows %}
+    <dt>Client</dt><dd>{% if v.running %}up {{ v.started_at | ago | replace(' ago', '') }}{% else %}<span class="bad">stopped</span>{% endif %}{% if vm.attested_24h %} · {{ vm.attested_24h | num }} attestations (24 h, all keys){% endif %}</dd>
+    {% else %}
     <dt>Status</dt><dd><span class="{{ 'bad' if vm.status is not none and 4 <= vm.status <= 7 }}">{{ v.status_text or '—' }}</span> · {% if v.running %}client up {{ v.started_at | ago | replace(' ago', '') }}{% else %}<span class="bad">client stopped</span>{% endif %}</dd>
     <dt>Balance</dt><dd>{{ vm.balance | num if vm.balance is not none else '—' }} PLS</dd>
     <dt>Last attestation</dt><dd class="{{ 'bad' if vm.lag_slots is not none and vm.lag_slots > 128 }}">{% if vm.lag_slots is none %}—{% elif vm.lag_slots < 1 %}this slot{% elif vm.lag_slots < 2 %}1 slot ago{% else %}{{ '%d slots ago' % vm.lag_slots }}{% endif %}</dd>
     <dt>Target votes (24 h)</dt><dd>{{ '%.1f%%' % (vm.target_24h * 100) if vm.target_24h is not none else '—' }}{% if vm.attested_24h %} · {{ vm.attested_24h | num }} attestations{% endif %}</dd>
+    {% endif %}
     {% if vm.refusals %}<dt>Slashing protection</dt><dd class="bad">refused {{ vm.refusals | num }} signature(s): another copy of the keys may be running</dd>{% endif %}
     <dt>Fee recipient</dt><dd><code>{{ v.fee_recipient or 'not set' }}</code></dd>
     {% set mv = v.mev %}
