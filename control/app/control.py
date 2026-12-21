@@ -518,6 +518,9 @@ _cache_lock = threading.Lock()
 _readiness_cache = {"at": 0.0, "data": None}
 
 
+INBOUND_EL_QUERY = 'max(p2p_peers_inbound{job="go-pulse"})'
+
+
 def prom_scalar(expr):
     """First value of an instant query, or None (no data / Prometheus not installed)."""
     q = urllib.request.quote(expr)
@@ -1102,6 +1105,25 @@ def pending_requests():
         return []
 
 
+def inbound_peers(el, cl):
+    """Inbound peers (other nodes that dialled us: proof the port forwards work), shown beside
+    each client's peer count. go-pulse's comes from Prometheus (p2p_peers_inbound), Prysm's
+    from its own peer list filtered to inbound connections. None when either can't be asked."""
+    el["inbound"] = cl["inbound"] = None
+    if el.get("up"):
+        try:
+            v = prom_scalar(INBOUND_EL_QUERY)
+            el["inbound"] = int(v) if v is not None else None
+        except Exception:  # noqa: BLE001 - monitoring not installed or not answering
+            pass
+    if cl.get("up"):
+        try:
+            r = _get_json(BEACON_URL + "/eth/v1/node/peers?state=connected&direction=inbound")
+            cl["inbound"] = _num((r.get("meta") or {}).get("count", len(r.get("data") or [])))
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def collect_status():
     with _cache_lock:
         if _cache["data"] and time.time() - _cache["at"] < 3:
@@ -1139,6 +1161,7 @@ def collect_status():
     except Exception:  # noqa: BLE001
         pass
     s["cl"] = cl
+    inbound_peers(el, cl)
 
     # Healing progress (trie nodes per minute) while in the final state phase.
     if el.get("phase") == "state":

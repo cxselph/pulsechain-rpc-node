@@ -47,8 +47,8 @@
   <section class="card">
     <h2>Network</h2>
     <dl>
-      <dt>go-pulse peers</dt><dd class="{{ 'bad' if el.up and el.peers < 5 }}">{{ el.peers | num if el.up else '—' }}</dd>
-      <dt>Prysm peers</dt><dd class="{{ 'bad' if cl.up and cl.peers < 5 }}">{{ cl.peers | num if cl.up else '—' }}</dd>
+      <dt>go-pulse peers</dt><dd class="{{ 'bad' if el.up and el.peers < 5 }}">{{ el.peers | num if el.up else '—' }}{% if el.get('inbound') is not none %} <span class="hint" title="inbound: other nodes that connected to us">· {{ el.inbound | num }} in</span>{% endif %}</dd>
+      <dt>Prysm peers</dt><dd class="{{ 'bad' if cl.up and cl.peers < 5 }}">{{ cl.peers | num if cl.up else '—' }}{% if cl.get('inbound') is not none %} <span class="hint" title="inbound: other nodes that connected to us">· {{ cl.inbound | num }} in</span>{% endif %}</dd>
       <dt>Beacon</dt><dd>{% if not cl.up %}<span class="bad">not answering</span>{% elif cl.syncing %}syncing{% else %}synced{% endif %}{% if cl.up %}, slot {{ cl.head_slot | num }}{% endif %}</dd>
       <dt>Engine link</dt><dd>{% if not cl.up %}—{% elif cl.el_offline %}<span title="Prysm-Pulse reports this during the initial sync even when connected">reported offline</span>{% else %}connected{% endif %}</dd>
     </dl>

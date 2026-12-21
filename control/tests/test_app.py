@@ -664,6 +664,39 @@ class AppTest(unittest.TestCase):
         html = self.c.get("/fragment/proposals", base_url=BASE).get_data(as_text=True)
         self.assertIn("Scheduled", html); self.assertIn("slot 9,999", html)
 
+    # --- network card ------------------------------------------------------------------
+    def test_inbound_peers_lookup(self):
+        asked = []
+        orig_get, orig_prom = control._get_json, control.prom_scalar
+        self.addCleanup(setattr, control, "_get_json", orig_get)
+        self.addCleanup(setattr, control, "prom_scalar", orig_prom)
+        control._get_json = lambda url, timeout=3: asked.append(url) or {"data": [{}] * 3, "meta": {"count": 23}}
+        control.prom_scalar = lambda expr: asked.append(expr) or 18.0
+        el, cl = {"up": True}, {"up": True}
+        control.inbound_peers(el, cl)
+        self.assertEqual((el["inbound"], cl["inbound"]), (18, 23))
+        self.assertIn("direction=inbound", asked[1]); self.assertIn("state=connected", asked[1])
+        self.assertEqual(asked[0], control.INBOUND_EL_QUERY)
+        # No meta: count the list. Monitoring down: go-pulse's is just left out.
+        control._get_json = lambda url, timeout=3: {"data": [{}] * 4}
+        control.prom_scalar = lambda expr: (_ for _ in ()).throw(OSError("no prometheus"))
+        control.inbound_peers(el, cl)
+        self.assertEqual((el["inbound"], cl["inbound"]), (None, 4))
+        # A client that's down isn't asked.
+        asked.clear()
+        control.prom_scalar = lambda expr: asked.append(expr) or 1.0
+        control.inbound_peers({"up": False}, {"up": False})
+        self.assertEqual(asked, [])
+
+    def test_network_card_shows_inbound(self):
+        self.login()
+        self.status["el"]["inbound"], self.status["cl"]["inbound"] = 18, 23
+        html = self.c.get("/", base_url=BASE).get_data(as_text=True)
+        self.assertIn("· 18 in</span>", html); self.assertIn("· 23 in</span>", html)
+        self.status["el"]["inbound"] = self.status["cl"]["inbound"] = None
+        html = self.c.get("/", base_url=BASE).get_data(as_text=True)
+        self.assertNotIn(" in</span>", html)
+
     # --- earnings ----------------------------------------------------------------------
     def write_earnings(self, **data):
         with open(os.path.join(self.state, "earnings.json"), "w") as fh:
