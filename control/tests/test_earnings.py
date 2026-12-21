@@ -167,5 +167,124 @@ class EarningsTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.dir, "earnings.json")))
 
 
+PK2 = "0x" + "cd" * 48
+INDEX2 = 120000
+
+
+class TwoKeyNode(FakeNode):
+    """FakeNode with a second key that activates later (epoch ACT2_EPOCH)."""
+    def __init__(self):
+        super().__init__()
+        self.balance2 = PRINCIPAL + 40 * 10**9
+        self.activation2 = None   # None = not on the beacon chain yet
+
+    def __call__(self, url, body=None, timeout=15):
+        if body is None and url.endswith(f"/eth/v1/beacon/states/finalized/validators/{PK2}"):
+            if self.activation2 is None:
+                raise pr.NotFound(url)
+            return {"data": {"index": str(INDEX2), "balance": str(self.balance2),
+                             "validator": {"activation_epoch": str(self.activation2)}}}
+        return super().__call__(url, body, timeout)
+
+
+class TwoValidatorTest(EarningsTest):
+    def setUp(self):
+        super().setUp()
+        self.node = TwoKeyNode()
+        ea.http_json = self.node
+
+    def run_keys(self, keys=(PK, PK2)):
+        return ea.Earnings(os.path.join(self.dir, "earnings.json"), "http://127.0.0.1:3500",
+                           "http://127.0.0.1:8545", list(keys)).run(now=1_800_000_000)
+
+    def test_second_key_counted_from_its_activation(self):
+        self.node.withdrawals = {1005: [(INDEX, 2000 * 10**9)]}
+        self.run_keys()                                   # #2 not on chain yet
+        d = self.data()
+        self.assertEqual(int(d["earned_gwei"]), 2500 * 10**9)
+        self.assertNotIn(PK2, d["validators"])
+
+        # #2 deposited and queued: activation epoch known but after the finalized slot.
+        self.node.activation2 = 30                        # slot 960 > finalized 640
+        self.run_keys()
+        d = self.data()
+        self.assertEqual(d["validators"][PK2]["activation_epoch"], 30)
+        self.assertNotIn("start_block", d["validators"][PK2])
+        self.assertEqual(d["principal_gwei"], str(PRINCIPAL))  # still one principal
+
+        # Finality passes #2's activation (an hour later, so a new sample is taken); the shared
+        # scan picks #2 up from its own activation block.
+        self.node.fin_slot, self.node.fin_block = 1000, 1700
+        self.node.withdrawals[1641] = [(INDEX2, 3 * 10**9)]   # slot 961 -> block 1640 + 1
+        self.node.withdrawals[1650] = [(INDEX, 2100 * 10**9)]
+        self.run_keys()
+        d = self.data()
+        v1, v2 = d["validators"][PK], d["validators"][PK2]
+        self.assertTrue(d["caught_up"])
+        self.assertEqual(v2["start_block"], ACT_BLOCK + 960 - 321)
+        self.assertEqual(v2["activation_time"], GENESIS + 960 * 10)
+        self.assertEqual(int(v1["withdrawn_gwei"]), 4100 * 10**9)
+        self.assertEqual(int(v2["withdrawn_gwei"]), 3 * 10**9)
+        self.assertEqual(int(v1["earned_gwei"]), 4600 * 10**9)
+        self.assertEqual(int(v2["earned_gwei"]), 43 * 10**9)
+        self.assertEqual(int(d["earned_gwei"]), 4643 * 10**9)
+        self.assertEqual(d["principal_gwei"], str(2 * PRINCIPAL))
+        self.assertEqual(d["withdrawal_count"], 3)
+        self.assertEqual(d["activation_time"], GENESIS + 320 * 10)
+        self.assertEqual(d["samples"][-1]["by"], {str(INDEX): str(4600 * 10**9), str(INDEX2): str(43 * 10**9)})
+        self.assertEqual([w["index"] for w in d["withdrawals"]], [INDEX, INDEX2, INDEX])
+
+    def test_key_listed_late_is_backfilled_alone(self):
+        self.node.activation2 = ACT_EPOCH                 # both active since slot 320
+        self.node.withdrawals = {1005: [(INDEX, 2000 * 10**9), (INDEX2, 70 * 10**9)]}
+        self.run_keys([PK])                               # only #1 listed
+        self.assertEqual(int(self.data()["earned_gwei"]), 2500 * 10**9)
+        self.node.fin_slot, self.node.fin_block = 650, 1260
+        self.run_keys()                                   # #2 listed now
+        d = self.data()
+        self.assertEqual(int(d["validators"][PK2]["withdrawn_gwei"]), 70 * 10**9)
+        self.assertEqual(int(d["validators"][PK]["withdrawn_gwei"]), 2000 * 10**9)  # not counted twice
+        self.assertNotIn("backfill", d["validators"][PK2])
+        self.assertEqual(int(d["earned_gwei"]), (2500 + 110) * 10**9)
+        self.run_keys([PK])                               # unlisted again: dropped from the totals
+        d = self.data()
+        self.assertEqual(int(d["earned_gwei"]), 2500 * 10**9)
+        self.assertNotIn("start_block", d["validators"][PK2])
+
+    def test_migrates_single_key_file(self):
+        old = {"spec": {"genesis_time": GENESIS, "seconds_per_slot": 10, "slots_per_epoch": 32,
+                        "max_effective_gwei": PRINCIPAL},
+               "validators": {PK: {"index": INDEX, "activation_epoch": ACT_EPOCH}},
+               "next_block": 1251, "start_block": ACT_BLOCK, "withdrawn_gwei": str(4200 * 10**9),
+               "withdrawal_count": 3, "withdrawals": [{"block": 1200, "time": 1, "index": INDEX, "gwei": "1"}],
+               "samples": [{"t": GENESIS + 640 * 10, "earned_gwei": str(4700 * 10**9)}], "caught_up": True}
+        with open(os.path.join(self.dir, "earnings.json"), "w") as fh:
+            json.dump(old, fh)
+        self.node.fin_slot, self.node.fin_block = 650, 1260
+        self.node.batches.clear()
+        log = self.run_keys()
+        d = self.data()
+        self.assertEqual(self.node.batches, [10])          # no recount
+        self.assertIn("kept the total", " ".join(log))
+        self.assertEqual(int(d["validators"][PK]["withdrawn_gwei"]), 4200 * 10**9)
+        self.assertEqual(int(d["earned_gwei"]), 4700 * 10**9)
+        self.assertEqual(d["samples"][0]["by"], {str(INDEX): str(4700 * 10**9)})
+
+    def test_migrates_multi_key_file_by_recounting(self):
+        old = {"validators": {PK: {"index": INDEX, "activation_epoch": ACT_EPOCH},
+                              PK2: {"index": INDEX2, "activation_epoch": ACT_EPOCH}},
+               "next_block": 1251, "start_block": ACT_BLOCK, "withdrawn_gwei": "5", "withdrawal_count": 1,
+               "withdrawals": [], "caught_up": True}
+        with open(os.path.join(self.dir, "earnings.json"), "w") as fh:
+            json.dump(old, fh)
+        self.node.activation2 = ACT_EPOCH
+        self.node.withdrawals = {1005: [(INDEX, 2000 * 10**9), (INDEX2, 70 * 10**9)]}
+        self.run_keys()
+        d = self.data()
+        self.assertEqual(int(d["validators"][PK]["withdrawn_gwei"]), 2000 * 10**9)
+        self.assertEqual(int(d["validators"][PK2]["withdrawn_gwei"]), 70 * 10**9)
+        self.assertEqual(int(d["withdrawn_gwei"]), 2070 * 10**9)
+
+
 if __name__ == "__main__":
     unittest.main()

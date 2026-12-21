@@ -742,6 +742,92 @@ class AppTest(unittest.TestCase):
         self.assertIn('<div class="grid pair">', html)
         self.assertLess(html.index('id="validator"'), html.index('</div>', html.index('<div class="grid pair">')))
 
+    def two_key_earnings(self, act2_days=3, samples=True):
+        """#1 active 10 days at 7,300/day, #2 active act2_days at 7,200/day, both partly withdrawn."""
+        g, day, gap = 10**9, 86400, 28_200
+        now = int(time.time())
+        pk1, pk2 = "0x" + "ab" * 48, "0x" + "cd" * 48
+        e1, e2 = 73_000, int(7_200 * act2_days)
+        ws = ([{"block": i, "time": now - 3600 - (5 - i) * gap, "index": 115174, "gwei": str(2_350 * g)} for i in range(6)]
+              + [{"block": 100 + i, "time": now - 600 - (2 - i) * gap, "index": 130000, "gwei": str(2_300 * g)} for i in range(3)])
+        ws.sort(key=lambda w: w["time"])
+        smp = []
+        if samples:
+            smp = [{"t": now - 7 * day, "earned_gwei": "0", "by": {"115174": str((73_000 - 7 * 7_400) * g)}},
+                   {"t": now - 2 * day, "earned_gwei": "0",
+                    "by": {"115174": str((73_000 - 2 * 7_400) * g), "130000": str((e2 - 2 * 7_250) * g)}}]
+        self.write_earnings(caught_up=True, activation_time=now - 10 * day, as_of=now,
+                            principal_gwei=str(64_000_000 * g), earned_gwei=str((e1 + e2) * g),
+                            withdrawn_gwei=str(80_000 * g), withdrawal_count=9, withdrawals=ws, samples=smp,
+                            validators={pk1: {"index": 115174, "activation_epoch": 1, "activation_time": now - 10 * day,
+                                              "earned_gwei": str(e1 * g), "principal_gwei": str(32_000_000 * g),
+                                              "withdrawn_gwei": str(14_100 * g), "withdrawal_count": 6},
+                                        pk2: {"index": 130000, "activation_epoch": 2,
+                                              "activation_time": now - int(act2_days * day),
+                                              "earned_gwei": str(e2 * g), "principal_gwei": str(32_000_000 * g),
+                                              "withdrawn_gwei": str(6_900 * g), "withdrawal_count": 3}})
+        return now, gap, ws
+
+    def test_card_earnings_per_validator(self):
+        self.login()
+        now, gap, ws = self.two_key_earnings()
+        self.status = with_validator(status=3.0)
+        e = self.status["validator"]["earnings"]
+        self.assertEqual([k["index"] for k in e["key_rows"]], [115174, 130000])
+        k1, k2 = e["key_rows"]
+        self.assertEqual(k1["per_day_wei"], 7_300 * 10**18)
+        self.assertEqual(k2["per_day_wei"], 7_200 * 10**18)
+        # Combined: each key's own rate added up, over 64M; not 7 days of #2 diluting #1's 10.
+        self.assertEqual(e["per_day_wei"], 14_500 * 10**18)
+        self.assertAlmostEqual(e["apr"], 14_500 * 365 / 64_000_000 * 100)
+        self.assertEqual(k1["recent_days"], 7); self.assertEqual(k2["recent_days"], 2)
+        self.assertEqual(k2["recent_per_day_wei"], 7_250 * 10**18)
+        self.assertEqual(e["recent_per_day_wei"], (7_400 + 7_250) * 10**18)
+        # Next sweep per key from that key's own withdrawals; the card shows the soonest.
+        last1 = max(w["time"] for w in ws if w["index"] == 115174)
+        last2 = max(w["time"] for w in ws if w["index"] == 130000)
+        self.assertEqual(k1["next_sweep"], last1 + gap); self.assertEqual(k2["next_sweep"], last2 + gap)
+        self.assertEqual(e["next_sweep"], min(last1, last2) + gap)
+        self.assertEqual(e["next_sweep_index"], 115174)
+        html = self.c.get("/", base_url=BASE).get_data(as_text=True)
+        self.assertIn("14,500.00 PLS/day · 8.27% APR since activation", html)
+        self.assertIn("<th class=\"num\">Rewards</th>", html)
+        self.assertIn(">#130000</td>", html); self.assertIn("21,600.00", html); self.assertIn("8.21%", html)
+        self.assertIn(" · #115174</dd>", html)
+        self.assertIn("each one&#39;s own rate", html)
+
+    def test_card_earnings_new_second_key(self):
+        self.login()
+        self.two_key_earnings(act2_days=0.01, samples=False)  # #2 active ~15 minutes
+        self.status = with_validator(status=3.0)
+        e = self.status["validator"]["earnings"]
+        self.assertIsNone(e["key_rows"][1]["per_day_wei"])
+        self.assertEqual(e["per_day_wei"], 7_300 * 10**18)  # #2 left out until it has a rate
+        self.assertAlmostEqual(e["apr"], 7_300 * 365 / 32_000_000 * 100)
+        self.assertIsNone(e["recent_per_day_wei"])
+        html = self.c.get("/", base_url=BASE).get_data(as_text=True)
+        self.assertIn(">#130000</td>", html)
+
+    def test_card_earnings_one_key_has_no_table(self):
+        self.login()
+        now = int(time.time())
+        g = 10**9
+        self.write_earnings(caught_up=True, activation_time=now - 10 * 86400, as_of=now, principal_gwei=str(32_000_000 * g),
+                            earned_gwei=str(73_000 * g), withdrawn_gwei="0", withdrawal_count=0, withdrawals=[], samples=[],
+                            validators={"0x" + "ab" * 48: {"index": 115174, "activation_epoch": 1, "earned_gwei": str(73_000 * g),
+                                                           "principal_gwei": str(32_000_000 * g)}})
+        self.status = with_validator(status=3.0)
+        self.assertEqual(self.status["validator"]["earnings"]["key_rows"], [])
+        html = self.c.get("/", base_url=BASE).get_data(as_text=True)
+        self.assertNotIn("<th class=\"num\">Rewards</th>", html)
+        self.assertIn("7,300.00 PLS/day · 8.33% APR since activation", html)
+
+    def test_card_progress_from_tracker(self):
+        self.login()
+        self.write_earnings(start_block=1000, next_block=1999, finalized_block=1999, caught_up=False, progress_pct=40)
+        self.status = with_validator(status=3.0)
+        self.assertIn("Counting past withdrawals: 40%", self.c.get("/", base_url=BASE).get_data(as_text=True))
+
     def test_card_rate_waits_for_a_day_of_samples(self):
         self.login()
         now = int(time.time())

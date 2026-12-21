@@ -811,17 +811,51 @@ def next_sweep(withdrawals, now):
     return at
 
 
+def _recent(samples, as_of, earned, principal, pick):
+    """(PLS/day in wei, APR %, days) from the sample nearest RECENT_DAYS ago, once a day of samples
+    exists; pick(sample) gives that sample's earned gwei, or None when it doesn't have the key."""
+    older = [x for x in samples if as_of - x["t"] >= 86400 and pick(x) is not None]
+    if not older:
+        return None, None, None
+    base = min(older, key=lambda x: abs((as_of - x["t"]) - RECENT_DAYS * 86400))
+    per_day, apr = _rate(earned - int(pick(base)), as_of - base["t"], principal)
+    return per_day, apr, round((as_of - base["t"]) / 86400)
+
+
+def _key_earnings(pk, v, data, now):
+    """One validator's line in the per-validator table."""
+    as_of = data.get("as_of") or now
+    earned, principal = int(v["earned_gwei"]), int(v.get("principal_gwei") or 0)
+    since = v.get("activation_time") or as_of
+    idx = v.get("index")
+    mine = [w for w in data.get("withdrawals") or [] if w.get("index") == idx]
+    row = {"pubkey": pk, "short": pk[:8] + "…" + pk[-4:], "index": idx, "since": since,
+           "earned_wei": earned * GWEI, "withdrawn_wei": int(v.get("withdrawn_gwei") or 0) * GWEI,
+           "withdrawal_count": v.get("withdrawal_count") or 0, "principal_gwei": principal,
+           "next_sweep": next_sweep(mine, now)}
+    row["per_day_wei"], row["apr"] = _rate(earned, as_of - since, principal)
+    row["recent_per_day_wei"], row["recent_apr"], row["recent_days"] = _recent(
+        data.get("samples") or [], as_of, earned, principal, lambda x: (x.get("by") or {}).get(str(idx)))
+    return row
+
+
 def read_earnings():
-    """Lifetime earnings and rates for the Validator card. {"exists": False} until there are any."""
+    """Lifetime earnings and rates for the Validator card. {"exists": False} until there are any.
+    With two or more counted validators, "key_rows" holds one row each (not "keys": Jinja would
+    find the dict method), and the combined rate is the
+    sum of their own rates (each since its own activation), so a newer key doesn't dilute it."""
     data = read_json(os.path.join(STATE_DIR, "earnings.json"), {}) or {}
     now = time.time()
     updated = data.get("updated")
     out = {"exists": bool(data), "note": data.get("note"), "updated": updated,
-           "stale": bool(updated) and now - updated > 600, "ready": False}
+           "stale": bool(updated) and now - updated > 600, "ready": False, "key_rows": []}
     if not data.get("caught_up") or data.get("earned_gwei") is None:
-        start, nxt, fin = data.get("start_block"), data.get("next_block"), data.get("finalized_block")
-        if start is not None and nxt is not None and fin and fin >= start:
-            out["progress_pct"] = min(100, int((nxt - start) * 100 / max(1, fin - start + 1)))
+        if data.get("progress_pct") is not None:
+            out["progress_pct"] = data["progress_pct"]
+        else:  # written by an older earnings.py
+            start, nxt, fin = data.get("start_block"), data.get("next_block"), data.get("finalized_block")
+            if start is not None and nxt is not None and fin and fin >= start:
+                out["progress_pct"] = min(100, int((nxt - start) * 100 / max(1, fin - start + 1)))
         return out
     earned = int(data["earned_gwei"])
     principal = int(data.get("principal_gwei") or 0)
@@ -831,16 +865,35 @@ def read_earnings():
     out.update(ready=True, earned_wei=earned * GWEI, withdrawn_wei=int(data.get("withdrawn_gwei") or 0) * GWEI,
                withdrawal_count=data.get("withdrawal_count") or 0, as_of=as_of, since=since,
                last_withdrawal=dict(withdrawals[-1], wei=int(withdrawals[-1]["gwei"]) * GWEI) if withdrawals else None)
+    out["days"] = (as_of - since) / 86400
+    keys = [_key_earnings(pk, v, data, now) for pk, v in (data.get("validators") or {}).items()
+            if v.get("earned_gwei") is not None]
+    keys.sort(key=lambda r: (r["index"] is None, r["index"] or 0))
+    if len(keys) > 1:
+        out["key_rows"] = keys
+        sweeps = [r for r in keys if r["next_sweep"]]
+        first = min(sweeps, key=lambda r: r["next_sweep"]) if sweeps else None
+        out["next_sweep"] = first["next_sweep"] if first else None
+        out["next_sweep_index"] = first["index"] if first else None
+
+        def combined(per_day_key):
+            # A key too new for a rate of its own (under an hour, or under a day for the recent
+            # rate) is left out of both the sum and the principal until it has one.
+            have = [r for r in keys if r[per_day_key] is not None]
+            base = sum(r["principal_gwei"] for r in have)
+            if not have or not base:
+                return None, None
+            total = sum(r[per_day_key] for r in have)
+            return total, total / GWEI * 365 / base * 100
+        out["per_day_wei"], out["apr"] = combined("per_day_wei")
+        out["recent_per_day_wei"], out["recent_apr"] = combined("recent_per_day_wei")
+        days = [r["recent_days"] for r in keys if r["recent_days"] is not None]
+        out["recent_days"] = max(days) if out["recent_per_day_wei"] is not None and days else None
+        return out
     out["next_sweep"] = next_sweep(withdrawals, now)
     out["per_day_wei"], out["apr"] = _rate(earned, as_of - since, principal)
-    out["days"] = (as_of - since) / 86400
-    out.update(recent_per_day_wei=None, recent_apr=None, recent_days=None)
-    # Recent rate: from the sample nearest RECENT_DAYS ago, once at least a day of samples exists.
-    older = [x for x in data.get("samples") or [] if as_of - x["t"] >= 86400]
-    if older:
-        base = min(older, key=lambda x: abs((as_of - x["t"]) - RECENT_DAYS * 86400))
-        out["recent_per_day_wei"], out["recent_apr"] = _rate(earned - int(base["earned_gwei"]), as_of - base["t"], principal)
-        out["recent_days"] = round((as_of - base["t"]) / 86400)
+    out["recent_per_day_wei"], out["recent_apr"], out["recent_days"] = _recent(
+        data.get("samples") or [], as_of, earned, principal, lambda x: x["earned_gwei"])
     return out
 
 
