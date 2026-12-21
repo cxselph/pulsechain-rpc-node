@@ -56,9 +56,11 @@ The order matters. Never start the new copy until the old one is provably stoppe
 
 ## 5. Adding another validator
 
-1. Offline, with the same mnemonic: `existing-mnemonic --validator_start_index <N>`, where N is the number of validators you already have, with the same `--execution_address`.
-2. `sudo ./validator/stop.sh`, then `sudo ./validator/import-keys.sh <new keys>`, then `./validator/resume.sh`.
-3. Deposit the new one on the launchpad, as in section 1, step 6.
+1. Offline, with the same mnemonic: `existing-mnemonic --validator_start_index <N>`, where N is the number of validators you already have, with the same `--execution_address`. Check the keystore's `path` is `m/12381/3600/<N>/0/0` and that its public key is new. The mnemonic backup already covers every index, so there is nothing new to write down.
+2. Before importing: **Check deposits** for the new public key must say "No deposit for this key yet".
+3. Import while the validator keeps running: `sudo ./validator/import-keys.sh --live <new keys>`. Prysm watches the wallet's accounts file and loads the new key without a restart, so the keys already attesting skip the doppelganger wait. The script waits for "Reloaded validator keys into keymanager" in the validator log. If that doesn't show within 2 minutes, `sudo ./validator/restart.sh` (every key then waits 2-3 epochs). Use `--live` only for a key that has never run anywhere. Without `--live`: `sudo ./validator/stop.sh`, `sudo ./validator/import-keys.sh <new keys>`, `./validator/resume.sh`.
+4. Wipe the keystores from the stick. Add the new public key to `VALIDATOR_PUBKEYS` in `control/.env` (comma-separated), then `./control/restart.sh`.
+5. Deposit the new one on the launchpad, as in section 1, step 6. The same fee recipient applies to every key.
 
 ## 6. Voluntary exit (permanent)
 
