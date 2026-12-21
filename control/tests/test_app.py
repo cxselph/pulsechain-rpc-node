@@ -40,9 +40,10 @@ def fake_status(**over):
     return s
 
 
-def with_validator(enabled=True, running=True, started_at="2026-10-17T10:00:00.123456789Z", mev=None, **metrics):
+def with_validator(enabled=True, running=True, started_at="2026-10-17T10:00:00.123456789Z", mev=None, keys=None, **metrics):
     """fake_status with the helper reporting a validator (and Prometheus answering with metrics)."""
     control.validator_metrics = lambda: dict(metrics)
+    control.validator_key_rows = lambda: [dict(k) for k in (keys or [])]
     helper = fake_status()["helper"]
     helper["validator"] = {"enabled": enabled, "since": "2026-10-17T09:00:00Z" if enabled else None,
                            "fee_recipient": "0x000000000000000000000000000000000000dEaD"}
@@ -62,6 +63,9 @@ def swap_log(pool, log_index, token0_in):
         "data": "0x" + "".join(f"{a:064x}" for a in amounts)}
 
 
+VALIDATOR_TARGET = "avg_over_time(validator_correctly_voted_target[24h])"
+
+
 class AppTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -73,6 +77,7 @@ class AppTest(unittest.TestCase):
         self.status = fake_status()
         self._orig = control.collect_status
         self._orig_vm = control.validator_metrics
+        self._orig_keys = control.validator_key_rows
         control.collect_status = lambda: self.status
         self.app = control.create_app({
             "TESTING": True, "SECRET_KEY": "test-secret",
@@ -83,6 +88,7 @@ class AppTest(unittest.TestCase):
     def tearDown(self):
         control.collect_status = self._orig
         control.validator_metrics = self._orig_vm
+        control.validator_key_rows = self._orig_keys
         control.HOST_REPORT = self._orig_report
 
     def csrf(self, path="/login"):
@@ -394,6 +400,62 @@ class AppTest(unittest.TestCase):
                      "0x000000000000000000000000000000000000dEaD", "Stop the validator"):
             self.assertIn(text, html)
         self.assertNotIn("Start the validator", html)
+
+    def key_row(self, pk_char, index, status, balance, lag, target):
+        pk = "0x" + pk_char * 96
+        return {"pubkey": pk, "short": pk[:8] + "…" + pk[-4:], "index": index, "status": status,
+                "status_text": control.VALIDATOR_STATUS.get(int(status)) if status is not None else None,
+                "balance": balance, "lag_slots": lag, "target_24h": target}
+
+    def test_one_key_keeps_the_single_layout(self):
+        self.login()
+        self.status = with_validator(status=3.0, balance=32000123.4, lag_slots=2.0,
+                                     keys=[self.key_row("a", 115174, 3.0, 32000123.4, 2.0, 1.0)])
+        self.assertEqual(self.status["validator"]["key_rows"], [])
+        html = self.c.get("/", base_url=BASE).get_data(as_text=True)
+        self.assertIn("Attesting", html); self.assertNotIn("table class=\"list keys\"", html)
+
+    def test_two_keys_one_pending(self):
+        self.login()
+        rows = [self.key_row("a", 115174, 3.0, 32000161.0, 3.0, 0.998), self.key_row("b", None, 1.0, None, None, None)]
+        self.status = with_validator(status=3.0, balance=32000161.0, lag_slots=3.0, attested_24h=270.0, keys=rows)
+        v = self.status["validator"]
+        self.assertEqual(v["keys_summary"], "1 attesting · 1 deposited")
+        self.assertFalse(v["keys_all_active"])
+        html = self.c.get("/", base_url=BASE).get_data(as_text=True)
+        for text in ("2 validators · 1 attesting · 1 deposited", "#115174", "Deposited", "32,000,161", "3 slots ago",
+                     "99.8%", "0xbbbbbb…bbbb", "mode=status&amp;pubkey=0x" + "b" * 96, "270 attestations (24 h, all keys)"):
+            self.assertIn(text, html)
+        self.assertNotIn("missing attestations", self.status["health"][1])  # a pending key is no problem
+
+    def test_two_keys_one_behind_is_flagged(self):
+        self.login()
+        rows = [self.key_row("a", 115174, 3.0, 32000161.0, 2.0, 1.0), self.key_row("b", 120001, 3.0, 31999990.0, 300.0, 0.4)]
+        self.status = with_validator(status=3.0, balance=64000151.0, lag_slots=2.0, keys=rows)
+        self.assertEqual(self.status["validator"]["keys_summary"], "2 attesting")
+        self.assertIn("validator #120001 is missing attestations", self.status["health"][1])
+        html = self.c.get("/", base_url=BASE).get_data(as_text=True)
+        self.assertIn("300 slots ago", html)
+
+    def test_key_rows_from_prometheus(self):
+        a, b = "0x" + "a" * 96, "0x" + "b" * 96
+        series = {"validator_statuses": {a: 3.0, b: 1.0}, "validator_balance": {a: 32000161.0, b: 0.0},
+                  "validator_last_attested_slot": {a: 995.0}, VALIDATOR_TARGET: {a: 1.0}}
+        orig = (control.prom_by_pubkey, control.prom_scalar, control.CHECK_PUBKEYS)
+        try:
+            control.prom_by_pubkey = lambda expr: series.get(expr, {})
+            control.prom_scalar = lambda expr: 1000.0
+            control.CHECK_PUBKEYS = [b, a]
+            control._validator_keys_cache.update(at=0.0, data=None)
+            with open(os.path.join(self.state, "earnings.json"), "w") as fh:
+                json.dump({"validators": {a: {"index": 115174, "activation_epoch": 352107}}}, fh)
+            rows = self._orig_keys()
+        finally:
+            control.prom_by_pubkey, control.prom_scalar, control.CHECK_PUBKEYS = orig
+            control._validator_keys_cache.update(at=0.0, data=None)
+        self.assertEqual([r["pubkey"] for r in rows], [b, a])  # VALIDATOR_PUBKEYS order
+        self.assertEqual((rows[1]["index"], rows[1]["status_text"], rows[1]["lag_slots"]), (115174, "Active", 5.0))
+        self.assertEqual((rows[0]["index"], rows[0]["status_text"], rows[0]["balance"], rows[0]["lag_slots"]), (None, "Deposited", None, None))
 
     def test_last_attestation_wording(self):
         self.login()
