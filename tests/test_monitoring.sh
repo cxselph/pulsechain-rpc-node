@@ -175,6 +175,27 @@ grep -q '^Environment=PULSE_VALIDATOR_ENABLED=@DATA_DIR@/validator/ENABLED$' "${
   && pass "status helper looks for ENABLED under DATA_DIR (filled in by install.sh)" \
   || fail "pulse-node-metrics.service should get PULSE_VALIDATOR_ENABLED from DATA_DIR via install.sh"
 
+# --- Validator dashboard: charts name each key; tested expressions = dashboard's ---
+if python3 - "${MON}/grafana/dashboards/validator.json" "${ROOT}/tests/promtool/validator_names_test.yml" <<'PY'
+import json, sys
+panels = {p["title"]: p for p in json.load(open(sys.argv[1]))["panels"] if p["type"] in ("timeseries", "stat")}
+charts = [p for p in json.load(open(sys.argv[1]))["panels"] if p["type"] == "timeseries"]
+tests = open(sys.argv[2]).read()
+for p in charts:
+    for t in p["targets"]:
+        assert "{{validator}}" in t["legendFormat"] and "pulse_validator_info" in t["expr"], p["title"]
+bal = next(p for p in charts if p["title"] == "Balance")["targets"][0]["expr"]
+for e in (bal, next(p for p in charts if p["title"].startswith("Slots since"))["targets"][0]["expr"],
+          panels["Since last attestation"]["targets"][0]["expr"]):
+    assert f"expr: '{e}'" in tests, e
+# The other charts use the same join, with another metric.
+for title in ("Correct votes (last epoch)", "Inactivity score"):
+    for t in panels[title]["targets"]:
+        assert t["expr"].replace(t["expr"].split(" ")[0], "validator_balance") == bal, t["expr"]
+PY
+then pass "Validator dashboard: every chart names its validators, as tested in promtool"
+else fail "Validator dashboard chart expressions or legends differ from tests/promtool/validator_names_test.yml"; fi
+
 # --- Prometheus config is valid and the readiness rules behave (promtool) -------
 prom_image="$(grep -E '^\s+image: prom/prometheus' "${compose}" | awk '{print $2}')"
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
@@ -201,6 +222,12 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     fail "promtool validator alert tests failed:"
     docker run --rm --entrypoint promtool -v "${ROOT}/tests/promtool:/t:ro" "${prom_image}" test rules /t/validator_alerts_test.yml || true
   fi
+  if docker run --rm --entrypoint promtool -v "${ROOT}/tests/promtool:/t:ro" "${prom_image}" test rules /t/validator_names_test.yml >/dev/null 2>&1; then
+    pass "promtool test rules: validator names on the dashboard"
+  else
+    fail "promtool validator name tests failed:"
+    docker run --rm --entrypoint promtool -v "${ROOT}/tests/promtool:/t:ro" "${prom_image}" test rules /t/validator_names_test.yml || true
+  fi
 elif in_ci; then
   fail "docker needed for promtool check"
 else
@@ -224,6 +251,10 @@ class H(http.server.BaseHTTPRequestHandler):
         req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self._send({"jsonrpc": "2.0", "id": 1, "result": state["rpc"][req["method"]]})
     def do_GET(self):
+        if self.path == "/metrics":
+            body = state["metrics"].encode()
+            self.send_response(200); self.send_header("Content-Length", str(len(body)))
+            self.end_headers(); self.wfile.write(body); return
         self._send({"data": state["beacon"][self.path]})
 
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
@@ -311,6 +342,27 @@ expect(run(url, url), pulse_validator_enabled=0)
 open(marker, "w").write("2026-10-25T00:00:00Z\n")
 expect(run(url, url), pulse_validator_enabled=1)
 print("PASS: helper reports the validator switch")
+
+# Validator names: index per key from the beacon; a key without one is left out;
+# known ones survive a beacon outage; HELP appears once for the two series.
+ka, kb, kc = ("0x" + c * 96 for c in "abc")
+def info(m): return sorted(k for k in m if k.startswith("pulse_validator_info"))
+def name(k, i): return f'pulse_validator_info{{pubkey="{k}",validator="#{i}"}}'
+state["metrics"] = "# TYPE validator_statuses gauge\n" + "".join(f'validator_statuses{{pubkey="{k}"}} 3\n' for k in (ka, kb, kc))
+os.environ["PULSE_VALIDATOR_METRICS_URL"] = url + "/metrics"
+ids = "/eth/v1/beacon/states/head/validators?id="
+state["beacon"] = dict(synced_beacon, **{ids + ",".join((ka, kb, kc)): [
+    {"index": "101", "validator": {"pubkey": ka}}, {"index": "202", "validator": {"pubkey": kb}}]})
+out = tempfile.mkdtemp()
+assert info(run(url, url, out)) == [name(ka, 101), name(kb, 202)]
+assert open(os.path.join(out, "pulse_node.prom")).read().count("# HELP pulse_validator_info ") == 1
+assert info(run(url, "http://127.0.0.1:9", out)) == [name(ka, 101), name(kb, 202)]
+state["beacon"] = dict(synced_beacon, **{ids + kc: [{"index": "303", "validator": {"pubkey": kc}}]})
+assert info(run(url, url, out)) == [name(ka, 101), name(kb, 202), name(kc, 303)]
+os.environ["PULSE_VALIDATOR_METRICS_URL"] = "http://127.0.0.1:9/metrics"
+m = run(url, url, out)
+assert not info(m) and m["pulse_validator_enabled"] == 1
+print("PASS: helper names each validator by its index")
 
 # MEV-Boost switch: no relay metric while off; with the marker, relay_ok from the status call.
 mev_marker = os.path.join(tempfile.mkdtemp(), "ENABLED")

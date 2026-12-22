@@ -1,0 +1,34 @@
+# The Validator dashboard's charts name each key by its index (pulse_validator_info),
+# and by the start of its public key while it has none. Same expressions as validator.json.
+rule_files: []
+evaluation_interval: 1m
+tests:
+  - name: two keys with an index, one without
+    interval: 1m
+    input_series:
+      - {series: 'validator_balance{job="validator", instance="127.0.0.1:8081", pubkey="0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}', values: '32000100x10'}
+      - {series: 'validator_balance{job="validator", instance="127.0.0.1:8081", pubkey="0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}', values: '32000200x10'}
+      - {series: 'validator_balance{job="validator", instance="127.0.0.1:8081", pubkey="0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}', values: '0x10'}
+      - {series: 'validator_last_attested_slot{job="validator", instance="127.0.0.1:8081", pubkey="0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}', values: '58x10'}
+      - {series: 'validator_last_attested_slot{job="validator", instance="127.0.0.1:8081", pubkey="0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}', values: '21x10'}
+      - {series: 'pulse_validator_info{job="node", instance="127.0.0.1:9100", pubkey="0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", validator="#101"}', values: '1x10'}
+      - {series: 'pulse_validator_info{job="node", instance="127.0.0.1:9100", pubkey="0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", validator="#202"}', values: '1x10'}
+      - {series: 'pulse_cl_genesis_time_seconds{job="node"}', values: '0x10'}
+      - {series: 'pulse_cl_seconds_per_slot{job="node"}', values: '10x10'}
+    promql_expr_test:
+      - expr: 'validator_balance * on(pubkey) group_left(validator) pulse_validator_info or on(pubkey) label_replace(validator_balance, "validator", "$1…", "pubkey", "(0x.{8}).*")'
+        eval_time: 10m
+        exp_samples:
+          - {labels: '{job="validator", instance="127.0.0.1:8081", pubkey="0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", validator="#101"}', value: 32000100}
+          - {labels: '{job="validator", instance="127.0.0.1:8081", pubkey="0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", validator="#202"}', value: 32000200}
+          - {labels: 'validator_balance{job="validator", instance="127.0.0.1:8081", pubkey="0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", validator="0xcccccccc…"}', value: 0}
+      - expr: 'clamp_min(scalar((floor((time() - max(pulse_cl_genesis_time_seconds)) / max(pulse_cl_seconds_per_slot)) or max(pulse_cl_head_slot))) - (validator_last_attested_slot * on(pubkey) group_left(validator) pulse_validator_info or on(pubkey) label_replace(validator_last_attested_slot, "validator", "$1…", "pubkey", "(0x.{8}).*")), 0)'
+        eval_time: 10m
+        exp_samples:
+          - {labels: '{job="validator", instance="127.0.0.1:8081", pubkey="0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", validator="#101"}', value: 2}
+          - {labels: '{job="validator", instance="127.0.0.1:8081", pubkey="0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", validator="#202"}', value: 39}
+      # The "Since last attestation" tile shows the validator furthest behind.
+      - expr: 'clamp_min(scalar((floor((time() - max(pulse_cl_genesis_time_seconds)) / max(pulse_cl_seconds_per_slot)) or max(pulse_cl_head_slot))) - min(validator_last_attested_slot > 0), 0)'
+        eval_time: 10m
+        exp_samples:
+          - {labels: '{}', value: 39}
