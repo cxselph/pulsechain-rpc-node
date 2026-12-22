@@ -13,7 +13,7 @@
     "to": "now"
   },
   "schemaVersion": 41,
-  "version": 1,
+  "version": 2,
   "templating": {
     "list": []
   },
@@ -346,7 +346,7 @@
       "id": 6,
       "type": "stat",
       "title": "Since last attestation",
-      "description": "Slots between the beacon head and the validator's newest attestation (10 s each). Under 64 (two epochs) is normal; the alert fires above 128.",
+      "description": "Slots between the beacon head and the validator's newest attestation (10 s each). With several validators, the one furthest behind. Under 64 (two epochs) is normal; the alert fires above 128.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -363,7 +363,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "clamp_min(scalar((floor((time() - max(pulse_cl_genesis_time_seconds)) / max(pulse_cl_seconds_per_slot)) or max(pulse_cl_head_slot))) - max(validator_last_attested_slot), 0)",
+          "expr": "clamp_min(scalar((floor((time() - max(pulse_cl_genesis_time_seconds)) / max(pulse_cl_seconds_per_slot)) or max(pulse_cl_head_slot))) - min(validator_last_attested_slot > 0), 0)",
           "refId": "A",
           "legendFormat": "",
           "instant": true,
@@ -863,7 +863,7 @@
       "id": 15,
       "type": "timeseries",
       "title": "Balance",
-      "description": "Balance in PLS, per validator key.",
+      "description": "Balance in PLS, one line per validator (named by its index).",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -880,9 +880,9 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "validator_balance",
+          "expr": "validator_balance * on(pubkey) group_left(validator) pulse_validator_info or on(pubkey) label_replace(validator_balance, \"validator\", \"$1…\", \"pubkey\", \"(0x.{8}).*\")",
           "refId": "A",
-          "legendFormat": "balance"
+          "legendFormat": "{{validator}}"
         }
       ],
       "options": {
@@ -930,9 +930,9 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "clamp_min(scalar((floor((time() - max(pulse_cl_genesis_time_seconds)) / max(pulse_cl_seconds_per_slot)) or max(pulse_cl_head_slot))) - validator_last_attested_slot, 0)",
+          "expr": "clamp_min(scalar((floor((time() - max(pulse_cl_genesis_time_seconds)) / max(pulse_cl_seconds_per_slot)) or max(pulse_cl_head_slot))) - (validator_last_attested_slot * on(pubkey) group_left(validator) pulse_validator_info or on(pubkey) label_replace(validator_last_attested_slot, \"validator\", \"$1…\", \"pubkey\", \"(0x.{8}).*\")), 0)",
           "refId": "A",
-          "legendFormat": "slots behind"
+          "legendFormat": "{{validator}}"
         }
       ],
       "options": {
@@ -964,7 +964,7 @@
       "id": 17,
       "type": "timeseries",
       "title": "Correct votes (last epoch)",
-      "description": "1 when the last attestation voted correctly. Head misses happen now and then; target misses cost the most.",
+      "description": "1 when the last attestation voted correctly, per validator. Head misses happen now and then; target misses cost the most.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -981,27 +981,27 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "avg(validator_correctly_voted_source)",
+          "expr": "validator_correctly_voted_source * on(pubkey) group_left(validator) pulse_validator_info or on(pubkey) label_replace(validator_correctly_voted_source, \"validator\", \"$1…\", \"pubkey\", \"(0x.{8}).*\")",
           "refId": "A",
-          "legendFormat": "source"
+          "legendFormat": "{{validator}} source"
         },
         {
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "avg(validator_correctly_voted_target)",
+          "expr": "validator_correctly_voted_target * on(pubkey) group_left(validator) pulse_validator_info or on(pubkey) label_replace(validator_correctly_voted_target, \"validator\", \"$1…\", \"pubkey\", \"(0x.{8}).*\")",
           "refId": "B",
-          "legendFormat": "target"
+          "legendFormat": "{{validator}} target"
         },
         {
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "avg(validator_correctly_voted_head)",
+          "expr": "validator_correctly_voted_head * on(pubkey) group_left(validator) pulse_validator_info or on(pubkey) label_replace(validator_correctly_voted_head, \"validator\", \"$1…\", \"pubkey\", \"(0x.{8}).*\")",
           "refId": "C",
-          "legendFormat": "head"
+          "legendFormat": "{{validator}} head"
         }
       ],
       "options": {
@@ -1051,9 +1051,9 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "validator_inactivity_score",
+          "expr": "validator_inactivity_score * on(pubkey) group_left(validator) pulse_validator_info or on(pubkey) label_replace(validator_inactivity_score, \"validator\", \"$1…\", \"pubkey\", \"(0x.{8}).*\")",
           "refId": "A",
-          "legendFormat": "inactivity score"
+          "legendFormat": "{{validator}}"
         }
       ],
       "options": {
@@ -1093,7 +1093,7 @@
       },
       "options": {
         "mode": "markdown",
-        "content": "Everything here is empty until the validator is switched on and running. After each start, doppelganger protection keeps it from signing for 2-3 epochs (about 10-16 minutes), so a short gap in attestations after a restart is expected. Alerts (folder PulseChain, group pulsechain-validator) only fire while **Switched on** says On. Commands: `./validator/status.sh`, `./validator/logs.sh`."
+        "content": "Everything here is empty until the validator is switched on and running. After each start, doppelganger protection keeps it from signing for 2-3 epochs (about 10-16 minutes), so a short gap in attestations after a restart is expected. Alerts (folder PulseChain, group pulsechain-validator) only fire while **Switched on** says On. Commands: `./validator/status.sh`, `./validator/logs.sh`. The charts name each validator by its index; one without an index yet shows the start of its public key."
       }
     }
   ]

@@ -11,6 +11,7 @@ email per reboot; see the pulse-resync-* alert rules.
 """
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -21,11 +22,14 @@ BEACON_URL = os.environ.get("PULSE_BEACON_URL", "http://127.0.0.1:3500")
 OUT_DIR = os.environ.get("STATE_DIRECTORY", "/var/lib/pulse-node-metrics")
 # Present only while the validator is switched on (validator/enable.sh).
 VALIDATOR_ENABLED = os.environ.get("PULSE_VALIDATOR_ENABLED", "/blockchain/validator/ENABLED")
+# The validator client's own metrics, read for the public keys it runs.
+VALIDATOR_METRICS_URL = os.environ.get("PULSE_VALIDATOR_METRICS_URL", "http://127.0.0.1:8081/metrics")
 # Present only while MEV-Boost is switched on (mev/mev.sh on), and its sidecar's status call.
 MEV_ENABLED = os.environ.get("PULSE_MEV_ENABLED", "/blockchain/mev/ENABLED")
 MEV_STATUS_URL = os.environ.get("PULSE_MEV_STATUS_URL", "http://127.0.0.1:18550/eth/v1/builder/status")
 OUT_FILE = "pulse_node.prom"
 RESYNC_FILE = "resync.json"
+INDEX_FILE = "validator-index.json"
 TIMEOUT = 5
 
 # Resync after a reboot: the target (keep in step with the pulse-resync-slow
@@ -158,6 +162,14 @@ def collect():
     # Gates the validator alerts, so a switched-off validator raises nothing.
     put("pulse_validator_enabled", "1 while the validator is switched on (validator/enable.sh)",
         int(os.path.exists(VALIDATOR_ENABLED)))
+    # Names for the Validator dashboard's chart legends, joined on pubkey.
+    if os.path.exists(VALIDATOR_ENABLED):
+        try:
+            for key, name in validator_names(os.path.join(OUT_DIR, INDEX_FILE)).items():
+                put(f'pulse_validator_info{{pubkey="{key}",validator="{name}"}}',
+                    "Always 1; gives each validator key its index on the beacon chain", 1)
+        except Exception as exc:  # noqa: BLE001 - client stopped or restarting
+            print(f"validator metrics: {exc}", file=sys.stderr)
     # MEV-Boost: gates its alert, and whether the sidecar (with -relay-check) reaches the relay.
     mev_on = os.path.exists(MEV_ENABLED)
     put("pulse_mev_boost_enabled", "1 while MEV-Boost is switched on (mev/mev.sh on)", int(mev_on))
@@ -165,6 +177,36 @@ def collect():
         put("pulse_mev_boost_relay_ok", "1 if the MEV-Boost sidecar answers and reaches its relay", int(mev_relay_ok()))
     put("pulse_metrics_last_run_timestamp_seconds", "When this helper last ran", int(time.time()))
     return metrics
+
+
+def validator_names(path):
+    """{pubkey: "#index"} for the keys the validator client runs.
+
+    A key's index never changes once the beacon chain has assigned it, so it is
+    looked up once and kept in validator-index.json; a key without one yet
+    (deposit still being processed) is left out and asked for again next run.
+    """
+    with urllib.request.urlopen(VALIDATOR_METRICS_URL, timeout=TIMEOUT) as resp:
+        text = resp.read().decode()
+    keys = sorted(set(re.findall(r'^validator_statuses\{[^}]*pubkey="(0x[0-9a-fA-F]{96})"', text, re.M)))
+    try:
+        with open(path) as fh:
+            known = json.load(fh)
+    except (OSError, ValueError):
+        known = {}
+    missing = [k for k in keys if k not in known]
+    if missing:
+        try:
+            found = beacon("/eth/v1/beacon/states/head/validators?id=" + ",".join(missing))
+            by_key = {v["validator"]["pubkey"].lower(): num(v["index"]) for v in found}
+            known.update({k: by_key[k.lower()] for k in missing if k.lower() in by_key})
+            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".index.", suffix=".tmp")
+            with os.fdopen(fd, "w") as fh:
+                json.dump(known, fh)
+            os.replace(tmp, path)
+        except Exception as exc:  # noqa: BLE001 - keep the names already known
+            print(f"validator index: {exc}", file=sys.stderr)
+    return {k: f"#{known[k]}" for k in keys if k in known}
 
 
 def mev_relay_ok():
@@ -277,10 +319,13 @@ def track_resync(metrics, now, boot, path):
 
 def render(metrics):
     lines = []
+    described = set()  # HELP/TYPE once per metric: node_exporter rejects repeats
     for name, (help_text, value) in metrics.items():
         base = name.split("{")[0]
-        lines.append(f"# HELP {base} {help_text}")
-        lines.append(f"# TYPE {base} gauge")
+        if base not in described:
+            described.add(base)
+            lines.append(f"# HELP {base} {help_text}")
+            lines.append(f"# TYPE {base} gauge")
         lines.append(f"{name} {value}")
     return "\n".join(lines) + "\n"
 
