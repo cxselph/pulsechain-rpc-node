@@ -832,11 +832,13 @@ def _span(seconds):
 
 
 def validator_timing(now=None):
-    """Is now a good moment to take the validator down? {"state": good|wait|due|unknown, "title", "text"}"""
+    """Is now a good moment to take the validator down? {"state": good|wait|due|unknown, "title", "text"}
+    for the confirm screens, plus "seconds" for the card's countdown: to the block when one is due,
+    otherwise to the next epoch (None when unknown)."""
     now = time.time() if now is None else now
 
     def unknown(why):
-        return {"state": "unknown", "title": "Can't tell if a block is due.", "text": why}
+        return {"state": "unknown", "title": "Can't tell if a block is due.", "text": why, "seconds": None}
     keys = frozenset(CHECK_PUBKEYS) | {r["pubkey"].lower() for r in validator_key_rows()}
     if not keys:
         return unknown("Set VALIDATOR_PUBKEYS in control/.env to see it here.")
@@ -859,15 +861,16 @@ def validator_timing(now=None):
         when = datetime.fromtimestamp(start(s), ZONE).strftime("%H:%M:%S %Z")
         left = start(s) - now
         text = f"{when}{who}, in {_span(left)}. Wait until it's done." if left > 0 else f"{when}{who}, right now. Wait until it's done."
-        return {"state": "due", "title": "Block due:", "text": text}
+        return {"state": "due", "title": "Block due:", "text": text, "seconds": max(0, int(left))}
     into = now - start(epoch * per_epoch)
+    to_next = int(start((epoch + 1) * per_epoch) - now)
     if into < TIMING_FRESH_SECONDS:
         clear = (start((epoch + 2) * per_epoch) - now) // 60
-        return {"state": "good", "title": "Good time now:",
+        return {"state": "good", "seconds": to_next, "title": "Good time now:",
                 "text": f"a new epoch just started and no block of yours is due for at least {int(clear)} minutes."}
-    return {"state": "wait", "title": "Better to wait:",
+    return {"state": "wait", "seconds": to_next, "title": "Better to wait:",
             "text": f"nothing is scheduled, but you'll see further ahead when the next epoch starts, in "
-                    f"{_span(start((epoch + 1) * per_epoch) - now)}."}
+                    f"{_span(to_next)}."}
 
 
 # --- earnings ------------------------------------------------------------------

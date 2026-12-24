@@ -149,11 +149,15 @@
   </div>
   {% if not CHECK_PUBKEYS %}<p class="hint">Add <code>VALIDATOR_PUBKEYS=0x…</code> to <code>control/.env</code> so these check your key without pasting it.</p>{% endif %}
   {% else %}
+  <div class="headline">
   <p class="big">{% if v.state == 'stopped' %}<span class="bad">Stopped</span>
     {% elif v.state == 'doppelganger' %}Doppelganger wait
     {% elif v.key_rows %}<span class="{{ 'good' if v.keys_all_active }}">{{ v.key_rows | length }} validators · {{ v.keys_summary }}</span>
     {% elif v.status_text == 'Active' %}<span class="good">Attesting</span>
     {% elif v.status_text %}{{ v.status_text }}{% else %}Running{% endif %}</p>
+  {# Good moment for a restart or reboot? Filled in by app.js, which counts down every second. #}
+  {% if v.running %}<p id="card-timing" data-src="{{ url_for('api_validator_timing') }}"><strong></strong><span class="hint"></span></p>{% endif %}
+  </div>
   {% if v.key_rows %}
   <div class="table-scroll"><table class="list keys">
     <tr><th>Validator</th><th>Status</th><th class="num">Balance</th><th class="num">Last attestation</th><th class="num">Target 24 h</th></tr>
