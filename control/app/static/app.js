@@ -40,6 +40,20 @@
   if (box) new MutationObserver(() => { if (openTip) sync(); }).observe(box, { childList: true });
 })();
 
+// Fold-out sections inside the status block: keep the opened ones open across the 15 s refresh.
+(function () {
+  const box = document.getElementById("status");
+  if (!box) return;
+  const open = new Set();  // ids of the open ones
+  box.addEventListener("toggle", (ev) => {  // toggle doesn't bubble, so listen while capturing
+    if (!ev.target.matches("details[id]")) return;
+    if (ev.target.open) open.add(ev.target.id); else open.delete(ev.target.id);
+  }, true);
+  new MutationObserver(() => {
+    open.forEach((id) => { const el = document.getElementById(id); if (el) el.open = true; });
+  }).observe(box, { childList: true });
+})();
+
 // Wallet card: copy buttons, and "Add to MetaMask" when a wallet is injected.
 (function () {
   document.addEventListener("click", async (ev) => {

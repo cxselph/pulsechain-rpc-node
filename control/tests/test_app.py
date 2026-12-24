@@ -772,6 +772,7 @@ class AppTest(unittest.TestCase):
         self.status["host"] = control.host_report()  # collect_status() is faked here
         self.assertEqual(self.status["validator"]["earnings"]["next_sweep"], ws[-1]["time"] + gap)
         html = self.c.get("/", base_url=BASE).get_data(as_text=True)
+        self.assertIn("<dt>Withdrawn</dt>", html); self.assertNotIn("<details", html)  # one key: no table, nothing folded
         self.assertIn("<dt>Next sweep</dt>", html); self.assertRegex(html, r"in 6 h (49|50) min")
         self.assertIn('data-tip="Rewards = balance minus the 32M principal', html)
         self.assertNotIn('<p class="hint">Rewards =', html)  # the explanation lives in the tip now
@@ -829,17 +830,19 @@ class AppTest(unittest.TestCase):
         self.assertEqual(k1["recent_days"], 7); self.assertEqual(k2["recent_days"], 2)
         self.assertEqual(k2["recent_per_day_wei"], 7_250 * 10**18)
         self.assertEqual(e["recent_per_day_wei"], (7_400 + 7_250) * 10**18)
-        # Next sweep per key from that key's own withdrawals; the card shows the soonest.
+        # Next sweep per key from that key's own withdrawals, shown in the table only.
         last1 = max(w["time"] for w in ws if w["index"] == 115174)
         last2 = max(w["time"] for w in ws if w["index"] == 130000)
         self.assertEqual(k1["next_sweep"], last1 + gap); self.assertEqual(k2["next_sweep"], last2 + gap)
-        self.assertEqual(e["next_sweep"], min(last1, last2) + gap)
-        self.assertEqual(e["next_sweep_index"], 115174)
         html = self.c.get("/", base_url=BASE).get_data(as_text=True)
         self.assertIn("14,500.00 PLS/day · 8.27% APR since activation", html)
         self.assertIn("<th class=\"num\">Rewards</th>", html)
-        self.assertIn(">#130000</td>", html); self.assertIn("21,600.00", html); self.assertIn("8.21%", html)
-        self.assertIn(" · #115174</dd>", html)
+        self.assertIn(">#130000</td>", html); self.assertIn('<td class="num">21,600</td>', html); self.assertIn("8.21%", html)
+        self.assertNotIn("<dt>Next sweep</dt>", html)
+        # The totals are folded away under the table.
+        more = html[html.index('<details class="more" id="earnings-more">'):html.index("</details>")]
+        self.assertIn("<dt>Withdrawn</dt>", more); self.assertIn("<dt>Combined rate</dt>", more)
+        self.assertEqual(html.count("<dt>Withdrawn</dt>"), 1); self.assertNotIn("<dt>Rate</dt>", html)
         self.assertIn("each one&#39;s own rate", html)
 
     def test_card_earnings_new_second_key(self):
