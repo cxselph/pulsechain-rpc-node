@@ -140,6 +140,13 @@ def collect():
             put("pulse_cl_peers", "Beacon connected peers", num(peers.get("connected", 0)))
         except Exception as exc:  # noqa: BLE001
             print(f"beacon peer_count: {exc}", file=sys.stderr)
+        # Peers that dialled us: proof Prysm's port forwards work. Left out when
+        # Prysm can't be asked, so a failed call never looks like zero.
+        try:
+            inbound = beacon("/eth/v1/node/peers?state=connected&direction=inbound")
+            put("pulse_cl_inbound_peers", "Beacon connected peers that dialled in", len(inbound or []))
+        except Exception as exc:  # noqa: BLE001
+            print(f"beacon inbound peers: {exc}", file=sys.stderr)
         # The current slot by the clock, for "slots ago" figures. head_slot here
         # can be up to ~45 s old by the time Prometheus reads it (this helper
         # runs every 30 s), while the validator's own metrics are scraped
