@@ -331,6 +331,7 @@ A phone-friendly page, served through the HTTPS front end, that shows node healt
   - Restart node / go-pulse / Prysm
   - Stop node (asks for the control page password again) / Start node. A stopped node stays down, even across reboots, until Start, and the page shows a red "stopped on purpose" banner. Wrong passwords count toward the sign-in lockout.
   - Stop validator (asks for the password again) / Start validator, on the Validator card. A validator stopped here stays down across reboots and node restarts until Start validator; Stop node stops it too, and Start node brings it back only if it was running. Start validator only works for a switched-on validator.
+  - Restart validator (asks for the password again), next to Stop: runs `validator/restart.sh`, which applies a new image or a changed `validator/.env`; every key then waits 2-3 epochs before it signs. Needs `./control/install.sh` once: the wallet files are root-only, so the root service `node-control-mev` runs it.
 
 **Interrupted actions.** If an action is killed partway (the VM shuts down during Apply update), the next refresh records it in the history as *interrupted*, so the page doesn't show it running for good with every button disabled. Check what it changed before running it again.
 
@@ -429,7 +430,7 @@ Then, in the Tailscale admin console:
 | Switch on and start | `sudo ./validator/enable.sh` (asks you to confirm, then starts) |
 | Status / logs | `./validator/status.sh`, `./validator/logs.sh` |
 | Stop / start again | `./validator/stop.sh`, `./validator/resume.sh` (or Stop / Start validator on the control page) |
-| Apply `.env` or image changes | `sudo ./validator/restart.sh` |
+| Apply `.env` or image changes | `sudo ./validator/restart.sh` (or Restart validator on the control page) |
 | Switch off (not an exit) | `sudo ./validator/disable.sh` |
 | Before moving it to another machine | `sudo ./validator/stop.sh`, wait 2 epochs, `sudo ./validator/export-slashing.sh` |
 | On the new machine, before its first start | `sudo ./validator/import-slashing.sh <file>` |
@@ -439,7 +440,7 @@ Then, in the Tailscale admin console:
 
 Monitoring (dashboard and alerts) is described under "Optional: monitoring" above; after updating, run `./monitoring/install.sh` once so the status helper reports the switch.
 
-`./stop.sh` stops the validator before the node, and `./start.sh` brings it back after the node if it was running. A validator stopped on its own (`./validator/stop.sh` or the control page) stays down until `./validator/resume.sh`. When an update changes `validator/`, Apply update lists `sudo ./validator/restart.sh` as a manual step instead of restarting it, because every restart costs a doppelganger wait.
+`./stop.sh` stops the validator before the node, and `./start.sh` brings it back after the node if it was running. A validator stopped on its own (`./validator/stop.sh` or the control page) stays down until `./validator/resume.sh`. When an update changes `validator/`, Apply update lists `sudo ./validator/restart.sh` as a manual step instead of restarting it, because every restart costs a doppelganger wait. **Restart validator** on the control page does the same.
 
 ## Optional: MEV-Boost (off by default)
 
@@ -459,7 +460,7 @@ Monitoring (dashboard and alerts) is described under "Optional: monitoring" abov
 | Switch on | `sudo ./mev/mev.sh on` (checks the relay answers first; recreates the beacon and the validator) |
 | Where it stands | `./mev/mev.sh status` |
 | Switch off | `sudo ./mev/mev.sh off` (local building again; recreates the beacon and the validator) |
-| Switch on/off from the control page | Check MEV-Boost → **Switch on** / **Switch off** (asks for the password; same as `mev.sh on`/`off`). Needs `./control/install.sh` once, which installs `node-control-mev.path`/`.service`: a root service that only runs `mev/mev.sh on\|off --yes` for a request the helper leaves in `/var/lib/node-control/mev-request` |
+| Switch on/off from the control page | Check MEV-Boost → **Switch on** / **Switch off** (asks for the password; same as `mev.sh on`/`off`). Needs `./control/install.sh` once, which installs `node-control-mev.path`/`.service`: a root service that only runs `mev/mev.sh on\|off --yes` (or `validator/restart.sh`, for Restart validator) for a request the helper leaves in `/var/lib/node-control/mev-request` |
 | Is the validator registered with the relay? | `curl -s "https://boost-relay.vouch.run/relay/v1/data/validator_registration?pubkey=<pubkey>"` |
 
 Switching either way recreates the beacon (about a minute; go-pulse keeps running) and the validator, which then waits 2–3 epochs before signing (doppelganger protection). Do it in a quiet hour, not right before a known proposal. While it's on, `./update.sh` (Apply update) also updates the sidecar when its pin changes.

@@ -6,8 +6,8 @@ files into the requests directory. A systemd path unit starts this script as the
 repo owner, which:
 
   process   handles each request: restart-node, restart-geth, restart-beacon,
-            check-updates, apply-update, rollback, stop/start-node and
-            stop/start-validator. Anything else is rejected.
+            check-updates, apply-update, rollback, stop/start-node,
+            stop/start/restart-validator and mev-on/off. Anything else is rejected.
   refresh   writes status.json (git/update state, containers, Debian updates)
             for the page to read. Also run by a timer.
   watchdog  run every minute by a timer: restarts a container that started
@@ -69,6 +69,7 @@ ACTIONS = {
     "start-node": "Start the node (go-pulse + Prysm)",
     "stop-validator": "Stop the validator",
     "start-validator": "Start the validator",
+    "restart-validator": "Restart the validator",
     "mev-on": "Switch MEV-Boost on",
     "mev-off": "Switch MEV-Boost off",
 }
@@ -336,7 +337,8 @@ def validator_status():
     data_dir = env_value(os.path.join(REPO, ".env"), "DATA_DIR") or "/blockchain"
     marker = os.path.join(data_dir, "validator", "ENABLED")
     info = {"enabled": os.path.exists(marker), "since": None,
-            "fee_recipient": env_value(os.path.join(REPO, "validator", ".env"), "FEE_RECIPIENT")}
+            "fee_recipient": env_value(os.path.join(REPO, "validator", ".env"), "FEE_RECIPIENT"),
+            "restart_ready": root_can_restart_validator()}
     if info["enabled"]:
         try:
             with open(marker) as fh:
@@ -349,11 +351,24 @@ def validator_status():
 MEV_STATUS_URL = os.environ.get("NODE_CONTROL_MEV_URL", "http://127.0.0.1:18550/eth/v1/builder/status")
 # MEV-Boost on/off: this helper (not root) leaves "on <id>" / "off <id>" here; root's
 # node-control-mev.service (control/mev-switch.sh) runs mev/mev.sh and writes the result.
+# "restart-validator <id>" goes the same way and runs validator/restart.sh.
 MEV_REQ_DIR = os.environ.get("NODE_CONTROL_MEV_REQUESTS", "/var/lib/node-control/mev-request")
 MEV_OUT_DIR = os.environ.get("NODE_CONTROL_MEV_RESULTS", "/var/lib/node-control/mev-result")
+ROOT_SWITCH = os.environ.get("NODE_CONTROL_ROOT_SWITCH", "/usr/local/lib/pulsechain-rpc-node/node-control-mev.sh")
 MEV_WAIT = int(os.environ.get("NODE_CONTROL_MEV_WAIT", "1200"))  # Prysm's 5 min stop + validator + slack
 MEV_POLL = 2
 MEV_DEFAULT_RELAY = "boost-relay.vouch.run"
+
+
+def root_can_restart_validator():
+    """True once install.sh installed a root script that knows "restart-validator" (an older
+    copy would ignore the request) and this helper can leave it requests."""
+    try:
+        with open(ROOT_SWITCH) as fh:
+            known = "restart-validator" in fh.read()
+    except OSError:
+        return False
+    return known and os.path.isdir(MEV_REQ_DIR) and os.access(MEV_REQ_DIR, os.W_OK)
 
 
 def mev_relay_ok():
@@ -588,40 +603,54 @@ def act_start_validator(log):
                      else "start FAILED (see log)")
 
 
+def ask_root(word, what, command, log):
+    """Leave "<word> <id>" for root's node-control-mev.service and wait for its result.
+    Returns None when the command succeeded, otherwise what went wrong."""
+    rid = uuid.uuid4().hex[:16]
+    req = os.path.join(MEV_REQ_DIR, "request")
+    tmp = os.path.join(MEV_REQ_DIR, f".request.{rid}")
+    with open(tmp, "w") as fh:
+        fh.write(f"{word} {rid}\n")
+    os.replace(tmp, req)
+    log.append(f"asked root's node-control-mev.service to run: {command} (request {rid})")
+    deadline = time.time() + MEV_WAIT
+    result = None
+    while time.time() < deadline:
+        r = read_json(os.path.join(MEV_OUT_DIR, "result.json"), {}) or {}
+        if r.get("id") == rid:
+            result = r
+            break
+        time.sleep(MEV_POLL)
+    if result is None:
+        try:
+            os.remove(req)  # don't let it run later, unexpectedly
+        except FileNotFoundError:
+            pass
+        return (f"{what}: no answer from node-control-mev.service in {MEV_WAIT // 60} min "
+                "(check: systemctl status node-control-mev.path)")
+    try:
+        with open(os.path.join(MEV_OUT_DIR, f"{rid}.log")) as fh:
+            log.append(f"$ {command}\n" + fh.read())
+    except OSError:
+        pass
+    return None if result.get("rc") == 0 else f"{what} FAILED (see log)"
+
+
+def act_restart_validator(log):
+    if not root_can_restart_validator():
+        return False, "the validator restart isn't installed yet: run ./control/install.sh once over SSH"
+    problem = ask_root("restart-validator", "validator restart", "./validator/restart.sh", log)
+    return problem is None, problem or "validator restarted: doppelganger wait of 2-3 epochs before it signs"
+
+
 def act_mev(word):
     """Ask root's node-control-mev.service to run mev/mev.sh on|off, and wait for it."""
     def action(log):
         if not (os.path.isdir(MEV_REQ_DIR) and os.access(MEV_REQ_DIR, os.W_OK)):
             return False, "the MEV-Boost switch isn't installed yet: run ./control/install.sh once over SSH"
-        rid = uuid.uuid4().hex[:16]
-        req = os.path.join(MEV_REQ_DIR, "request")
-        tmp = os.path.join(MEV_REQ_DIR, f".request.{rid}")
-        with open(tmp, "w") as fh:
-            fh.write(f"{word} {rid}\n")
-        os.replace(tmp, req)
-        log.append(f"asked root's node-control-mev.service to run: ./mev/mev.sh {word} --yes (request {rid})")
-        deadline = time.time() + MEV_WAIT
-        result = None
-        while time.time() < deadline:
-            r = read_json(os.path.join(MEV_OUT_DIR, "result.json"), {}) or {}
-            if r.get("id") == rid:
-                result = r
-                break
-            time.sleep(MEV_POLL)
-        if result is None:
-            try:
-                os.remove(req)  # don't let it run later, unexpectedly
-            except FileNotFoundError:
-                pass
-            return False, (f"MEV-Boost {word}: no answer from node-control-mev.service in {MEV_WAIT // 60} min "
-                           "(check: systemctl status node-control-mev.path)")
-        try:
-            with open(os.path.join(MEV_OUT_DIR, f"{rid}.log")) as fh:
-                log.append(f"$ ./mev/mev.sh {word} --yes\n" + fh.read())
-        except OSError:
-            pass
-        if result.get("rc") != 0:
-            return False, f"MEV-Boost {word} FAILED (see log)"
+        problem = ask_root(word, f"MEV-Boost {word}", f"./mev/mev.sh {word} --yes", log)
+        if problem:
+            return False, problem
         return True, ("MEV-Boost switched on: doppelganger wait of 2-3 epochs before the validator signs" if word == "on"
                       else "MEV-Boost switched off: blocks are built here again; doppelganger wait of 2-3 epochs")
     return action
@@ -638,6 +667,7 @@ HANDLERS = {
     "start-node": act_start,
     "stop-validator": act_stop_validator,
     "start-validator": act_start_validator,
+    "restart-validator": act_restart_validator,
     "mev-on": act_mev("on"),
     "mev-off": act_mev("off"),
 }

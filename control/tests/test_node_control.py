@@ -309,6 +309,28 @@ class NodeControlTest(unittest.TestCase):
             self.assertEqual(ok, rc == 0, summary)
             self.assertIn(f"MEV-Boost is {word}.", "\n".join(log))
             self.assertIn("FAILED" if rc else ("switched " + word), summary)
+        # Restart validator goes the same way, but only once the installed root script knows it.
+        orig_switch = nc.ROOT_SWITCH
+        self.addCleanup(lambda: setattr(nc, "ROOT_SWITCH", orig_switch))
+        nc.ROOT_SWITCH = os.path.join(self.tmp, "installed-switch.sh")
+        for old in (None, "^(on|off) "):
+            if old:
+                with open(nc.ROOT_SWITCH, "w") as fh:
+                    fh.write(old)
+            self.assertFalse(nc.validator_status()["restart_ready"])
+            ok, summary = nc.act_restart_validator([])
+            self.assertFalse(ok); self.assertIn("./control/install.sh", summary)
+            self.assertFalse(os.path.exists(os.path.join(req_dir, "request")))
+        shutil.copy(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "mev-switch.sh"), nc.ROOT_SWITCH)
+        self.assertTrue(nc.validator_status()["restart_ready"])
+        for rc in (0, 1):
+            seen, log = [], []
+            t = threading.Thread(target=fake_root, args=(rc, seen)); t.start()
+            ok, summary = nc.HANDLERS["restart-validator"](log)
+            t.join()
+            self.assertEqual(seen, ["restart-validator"]); self.assertEqual(ok, rc == 0, summary)
+            self.assertIn("FAILED" if rc else "doppelganger", summary)
+            self.assertIn("$ ./validator/restart.sh", "\n".join(log))
         # Nobody answers: gives up and withdraws the request so it can't run later.
         nc.MEV_WAIT = 0.3
         ok, summary = nc.act_mev("off")([])
