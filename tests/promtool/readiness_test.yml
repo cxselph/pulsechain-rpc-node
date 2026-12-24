@@ -162,3 +162,24 @@ tests:
       - expr: 'round(((time() - max(pulse:clean_since)) / 86400) * 1440)'
         eval_time: 300m
         exp_samples: [{labels: '{}', value: 299}]
+
+  # Prysm inbound-peers alert (Grafana rule pulse-cl-no-inbound; test_monitoring.sh
+  # checks the expression matches rules.yml). Quiet with inbound peers and while
+  # syncing, fires at 0 once synced, quiet again when the count is missing.
+  - interval: 1m
+    input_series:
+      - {series: 'pulse_cl_syncing{job="node"}', values: '1x9 0x50'}
+      - {series: 'pulse_cl_inbound_peers{job="node"}', values: '0x9 12x9 0x9 stale'}
+    promql_expr_test:
+      - expr: 'count(max(pulse_cl_inbound_peers) == 0 and on() max(pulse_cl_syncing) == 0)'
+        eval_time: 5m
+        exp_samples: []
+      - expr: 'count(max(pulse_cl_inbound_peers) == 0 and on() max(pulse_cl_syncing) == 0)'
+        eval_time: 15m
+        exp_samples: []
+      - expr: 'count(max(pulse_cl_inbound_peers) == 0 and on() max(pulse_cl_syncing) == 0)'
+        eval_time: 25m
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: 'count(max(pulse_cl_inbound_peers) == 0 and on() max(pulse_cl_syncing) == 0)'
+        eval_time: 40m
+        exp_samples: []

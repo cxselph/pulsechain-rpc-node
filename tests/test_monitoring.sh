@@ -77,7 +77,7 @@ rules="${MON}/grafana/provisioning/alerting/rules.yml"
 n_rules="$(grep -c '^      - uid: pulse-' "${rules}")"
 grep -q -- '--storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-45d}' "${compose}" && grep -qx 'PROMETHEUS_RETENTION=45d' "${MON}/.env.example" \
   && pass "Prometheus keeps 45 days (a full 30-day uptime window)" || fail "Prometheus retention should default to 45d"
-for uid in pulse-clock pulse-no-inbound pulse-resync-report pulse-resync-slow; do
+for uid in pulse-clock pulse-no-inbound pulse-cl-no-inbound pulse-resync-report pulse-resync-slow; do
   grep -q "uid: ${uid}$" "${rules}" && pass "alert ${uid} present" || fail "alert ${uid} missing"
 done
 if [[ "${n_rules}" -ge 10 && "$(grep -c 'noDataState: OK' "${rules}")" -eq "${n_rules}" && "$(grep -c 'condition: C' "${rules}")" -eq "${n_rules}" ]]; then
@@ -133,6 +133,14 @@ if [[ -n "${head_expr}" ]] && grep -qF "expr: '${head_expr}'" "${rules}"; then
   pass "head-age alert matches its promtool test"
 else
   fail "pulse-head-stalled expression in rules.yml differs from tests/promtool/readiness_test.yml"
+fi
+
+# Same for the Prysm inbound-peers alert (pulse-cl-no-inbound).
+inbound_expr="$(grep -m1 -oE "count\(max\(pulse_cl_inbound_peers\).*\)'$" "${ROOT}/tests/promtool/readiness_test.yml" | sed "s/'\$//")"
+if [[ -n "${inbound_expr}" ]] && grep -qF "expr: '${inbound_expr}'" "${rules}"; then
+  pass "Prysm inbound-peers alert matches its promtool test"
+else
+  fail "pulse-cl-no-inbound expression in rules.yml differs from tests/promtool/readiness_test.yml"
 fi
 
 # The dashboard's "Days without an outage" tile, the control page and the promtool test use one expression.
@@ -255,6 +263,8 @@ class H(http.server.BaseHTTPRequestHandler):
             body = state["metrics"].encode()
             self.send_response(200); self.send_header("Content-Length", str(len(body)))
             self.end_headers(); self.wfile.write(body); return
+        if self.path not in state["beacon"]:
+            self.send_error(404); return
         self._send({"data": state["beacon"][self.path]})
 
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
@@ -282,15 +292,27 @@ state["rpc"] = {"eth_syncing": {"currentBlock": "0x1c9c3c", "highestBlock": "0x1
 state["beacon"] = {"/eth/v1/node/syncing": {"head_slot": "2780000", "sync_distance": "0", "is_syncing": False,
                                             "is_optimistic": True, "el_offline": True},
                    "/eth/v1/node/peer_count": {"connected": "14", "disconnected": "10"},
+                   "/eth/v1/node/peers?state=connected&direction=inbound": [{"peer_id": "a"}, {"peer_id": "b"}],
                    "/eth/v1/beacon/genesis": {"genesis_time": "1683776400", "genesis_fork_version": "0x00000171"},
                    "/eth/v1/config/spec": {"SECONDS_PER_SLOT": "10", "SLOTS_PER_EPOCH": "32"}}
 m = run(url, url)
 expect(m, pulse_el_up=1, pulse_el_syncing=1, pulse_el_current_block=1875004, pulse_el_highest_block=27822656,
        pulse_el_peers=44, pulse_el_sync_progress=1875004 + 16 + 32, pulse_el_snap_synced_accounts=16,
        pulse_cl_up=1, pulse_cl_syncing=0, pulse_cl_el_offline=1, pulse_cl_optimistic=1,
-       pulse_cl_head_slot=2780000, pulse_cl_sync_distance=0, pulse_cl_peers=14,
+       pulse_cl_head_slot=2780000, pulse_cl_sync_distance=0, pulse_cl_peers=14, pulse_cl_inbound_peers=2,
        pulse_cl_genesis_time_seconds=1683776400, pulse_cl_seconds_per_slot=10)
 print("PASS: helper while syncing")
+
+# No inbound peers is 0; a call that fails leaves the metric out (never a false 0).
+inbound_path = "/eth/v1/node/peers?state=connected&direction=inbound"
+saved = state["beacon"].pop(inbound_path)
+m = run(url, url)
+assert "pulse_cl_inbound_peers" not in m, "a failed inbound call must not report a count"
+expect(m, pulse_cl_up=1, pulse_cl_peers=14)
+state["beacon"][inbound_path] = []
+expect(run(url, url), pulse_cl_inbound_peers=0)
+state["beacon"][inbound_path] = saved
+print("PASS: helper counts Prysm's inbound peers")
 
 synced_rpc = {"eth_syncing": False, "eth_blockNumber": "0x1a88b00", "net_peerCount": "0x32",
               "eth_getBlockByNumber": {"timestamp": hex(int(time.time()) - 5)}}
