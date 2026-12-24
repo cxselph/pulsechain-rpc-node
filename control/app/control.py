@@ -874,10 +874,6 @@ def read_earnings():
     keys.sort(key=lambda r: (r["index"] is None, r["index"] or 0))
     if len(keys) > 1:
         out["key_rows"] = keys
-        sweeps = [r for r in keys if r["next_sweep"]]
-        first = min(sweeps, key=lambda r: r["next_sweep"]) if sweeps else None
-        out["next_sweep"] = first["next_sweep"] if first else None
-        out["next_sweep_index"] = first["index"] if first else None
 
         def combined(per_day_key):
             # A key too new for a rate of its own (under an hour, or under a day for the recent

@@ -116,6 +116,8 @@ pre.report .mark { font-weight: 700; }
 .report-issues .mark { font-weight: 700; display: inline-block; width: 1.1em; }
 .report-issues .warn .mark { color: var(--warn); } .report-issues .bad .mark { color: var(--bad); }
 .report-issues li.warn, .report-issues li.bad { color: var(--fg); }
+@media (max-width: 600px) { table.list td.sweep { white-space: normal; } }  /* next sweep wraps so it stays in view on a phone */
+details.more { margin: 10px 0 0; } details.more summary { cursor: pointer; color: var(--muted); font-size: 0.9rem; padding: 4px 0; } details.more dl { margin-top: 6px; }
 h3.sub { font-size: 1rem; margin: 16px 0 8px; }
 .table-scroll { overflow-x: auto; }
 table.list { width: 100%; border-collapse: collapse; font-size: 0.9rem; }

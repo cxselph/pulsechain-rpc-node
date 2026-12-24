@@ -193,22 +193,31 @@
   <dl>
     {% set tips = v.proposals.tips_wei if v.proposals else 0 %}
     <dt>Earned <span class="info" tabindex="0" role="button" aria-label="How earnings are counted: Rewards = balance minus the 32M principal plus every withdrawal, per validator, as of the last finalized block ({{ ea.as_of | when }}). Tips (or a builder's payment, with MEV-Boost) go straight to the fee recipient. Rate and APR count rewards only, in PLS, not dollars{{ '; with several validators the rate adds up each one\'s own rate since its own activation' if ea.key_rows }}. Next sweep: the last withdrawal plus the usual gap between them." data-tip="Rewards = balance minus the 32M principal plus every withdrawal, per validator, as of the last finalized block ({{ ea.as_of | when }}). Tips (or a builder's payment, with MEV-Boost) go straight to the fee recipient. Rate and APR count rewards only, in PLS, not dollars{{ '; with several validators the rate adds up each one\'s own rate since its own activation' if ea.key_rows }}. Next sweep: the last withdrawal plus the usual gap between them.">i</span></dt><dd><strong>{{ (ea.earned_wei + tips) | pls }} PLS</strong> since {{ ea.since | day }}{% if tips %} · {{ ea.earned_wei | pls }} rewards + {{ tips | pls }} tips{% endif %}</dd>
+    {% if not ea.key_rows %}
     <dt>Withdrawn</dt><dd>{{ ea.withdrawn_wei | pls }} PLS in {{ ea.withdrawal_count | num }} withdrawal{{ '' if ea.withdrawal_count == 1 else 's' }}{% if ea.last_withdrawal %} · last {{ ea.last_withdrawal.wei | pls }} PLS {{ ea.last_withdrawal.time | when }}{% endif %}</dd>
-    {% if ea.next_sweep %}<dt>Next sweep</dt><dd>{{ ea.next_sweep | until }}{% if ea.key_rows and ea.next_sweep_index is not none %} · #{{ ea.next_sweep_index }}{% endif %}</dd>{% endif %}
+    {% if ea.next_sweep %}<dt>Next sweep</dt><dd>{{ ea.next_sweep | until }}</dd>{% endif %}
     {% if ea.per_day_wei is not none %}<dt>Rate</dt><dd>{{ ea.per_day_wei | pls }} PLS/day · {{ '%.2f%%' % ea.apr }} APR since activation{% if ea.recent_per_day_wei is not none %} · last {{ ea.recent_days }} day{{ '' if ea.recent_days == 1 else 's' }}: {{ ea.recent_per_day_wei | pls }} PLS/day · {{ '%.2f%%' % ea.recent_apr }}{% endif %}</dd>{% endif %}
+    {% endif %}
   </dl>
   {% if ea.key_rows %}
   <div class="table-scroll"><table class="list keys">
-    <tr><th>Validator</th><th class="num">Rewards</th><th class="num">PLS/day</th><th class="num">APR</th><th class="num">Last {{ ea.recent_days or 7 }} d</th><th class="num">Next sweep</th></tr>
+    <tr><th>Validator</th><th class="num">Rewards</th><th class="num">APR</th><th class="num">Next sweep</th><th class="num">PLS/day</th><th class="num">Last {{ ea.recent_days or 7 }} d</th></tr>
     {% for k in ea.key_rows %}
     <tr><td title="{{ k.pubkey }} · active since {{ k.since | day }}">{{ ('#%d' % k.index) if k.index is not none else k.short }}</td>
-      <td class="num">{{ k.earned_wei | pls }}</td>
-      <td class="num">{{ k.per_day_wei | pls if k.per_day_wei is not none else '—' }}</td>
+      <td class="num">{{ (k.earned_wei // 10**18) | num }}</td>
       <td class="num">{{ '%.2f%%' % k.apr if k.apr is not none else '—' }}</td>
-      <td class="num">{{ '%.2f%%' % k.recent_apr if k.recent_apr is not none else '—' }}</td>
-      <td class="num">{{ k.next_sweep | until if k.next_sweep else '—' }}</td></tr>
+      <td class="num sweep">{{ k.next_sweep | until if k.next_sweep else '—' }}</td>
+      <td class="num">{{ (k.per_day_wei // 10**18) | num if k.per_day_wei is not none else '—' }}</td>
+      <td class="num">{{ '%.2f%%' % k.recent_apr if k.recent_apr is not none else '—' }}</td></tr>
     {% endfor %}
   </table></div>
+  {# The table has each validator's rate and next sweep; the totals open on a tap (app.js keeps it open across refreshes). #}
+  <details class="more" id="earnings-more"><summary>Withdrawals and combined rate</summary>
+  <dl>
+    <dt>Withdrawn</dt><dd>{{ ea.withdrawn_wei | pls }} PLS in {{ ea.withdrawal_count | num }} withdrawal{{ '' if ea.withdrawal_count == 1 else 's' }}{% if ea.last_withdrawal %} · last {{ ea.last_withdrawal.wei | pls }} PLS {{ ea.last_withdrawal.time | when }}{% endif %}</dd>
+    {% if ea.per_day_wei is not none %}<dt>Combined rate</dt><dd>{{ ea.per_day_wei | pls }} PLS/day · {{ '%.2f%%' % ea.apr }} APR since activation{% if ea.recent_per_day_wei is not none %} · last {{ ea.recent_days }} day{{ '' if ea.recent_days == 1 else 's' }}: {{ ea.recent_per_day_wei | pls }} PLS/day · {{ '%.2f%%' % ea.recent_apr }}{% endif %}</dd>{% endif %}
+  </dl>
+  </details>
   {% endif %}
   {% elif ea.progress_pct is defined %}
   <p class="hint">Counting past withdrawals: {{ ea.progress_pct }}% of the blocks since activation read. This takes a few minutes, once.</p>
