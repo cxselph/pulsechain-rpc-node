@@ -117,6 +117,9 @@ pre.report .mark { font-weight: 700; }
 .report-issues .warn .mark { color: var(--warn); } .report-issues .bad .mark { color: var(--bad); }
 .report-issues li.warn, .report-issues li.bad { color: var(--fg); }
 @media (max-width: 600px) { table.list td.sweep { white-space: normal; } }  /* next sweep wraps so it stays in view on a phone */
+.timing { padding: 10px 14px; border-radius: 10px; border: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.timing.good { border-color: var(--good); } .timing.wait { border-color: var(--warn); } .timing.due { border-color: var(--bad); }
+.timing.good strong { color: var(--good); } .timing.wait strong { color: var(--warn); } .timing.due strong { color: var(--bad); }
 details.more { margin: 10px 0 0; } details.more summary { cursor: pointer; color: var(--muted); font-size: 0.9rem; padding: 4px 0; } details.more dl { margin-top: 6px; }
 h3.sub { font-size: 1rem; margin: 16px 0 8px; }
 .table-scroll { overflow-x: auto; }

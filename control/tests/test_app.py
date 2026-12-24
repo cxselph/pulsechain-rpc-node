@@ -501,6 +501,79 @@ class AppTest(unittest.TestCase):
         self.assertNotIn("/action/restart-validator", page())
         self.assertIn("Press Start", control.action_blocked("restart-validator", self.status))
 
+    def test_validator_timing(self):
+        ours, other = "0x" + "a" * 96, "0x" + "b" * 96
+        genesis, epoch = 1_000_000, 100  # 10 s slots, 32 per epoch
+        t0 = genesis + epoch * 320
+        duties, asked, lag, syncing = {}, [], [0], [False]
+
+        def beacon(url, timeout=3):
+            asked.append(url)
+            if url.endswith("/config/spec"):
+                return {"data": {"SECONDS_PER_SLOT": "10", "SLOTS_PER_EPOCH": "32"}}
+            if url.endswith("/beacon/genesis"):
+                return {"data": {"genesis_time": str(genesis)}}
+            if url.endswith("/node/syncing"):
+                return {"data": {"head_slot": str((clock[0] - genesis) // 10 - lag[0]), "is_syncing": syncing[0]}}
+            return {"data": [{"pubkey": pk, "validator_index": i, "slot": str(s)}
+                             for pk, i, s in duties.get(int(url.rsplit("/", 1)[1]), [])]}
+        orig = (control._get_json, control.CHECK_PUBKEYS, control.validator_key_rows)
+        clock = [t0]
+
+        def ask(at, fresh=True):
+            clock[0] = at
+            if fresh:
+                control._timing_cache["duties"] = None
+            return control.validator_timing(at)
+        try:
+            control._get_json, control.CHECK_PUBKEYS = beacon, [ours]
+            control.validator_key_rows = lambda: []
+            control._timing_cache.update(spec=None, duties=None)
+            duties[100] = [(other, "7", 3205)]  # someone else's block doesn't count
+            r = ask(t0 + 5); self.assertEqual(r["state"], "good"); self.assertIn("at least 10 minutes", r["text"])
+            self.assertEqual(ask(t0 + 59)["state"], "good")
+            r = ask(t0 + 190); self.assertEqual(r["state"], "wait"); self.assertIn("in 2 min 10 s", r["text"])
+            # Ours in the next epoch: due, even right after an epoch starts.
+            duties[101] = [(ours, "115174", 3240)]
+            r = ask(t0 + 5); self.assertEqual(r["state"], "due")
+            self.assertIn("for #115174, in 6 min 35 s", r["text"])
+            # Still due during its slot and the one after, then over.
+            self.assertIn("right now", ask(t0 + 400)["text"]); self.assertEqual(ask(t0 + 419)["state"], "due")
+            self.assertEqual(ask(t0 + 420)["state"], "wait")
+            # A key only the client reports counts too.
+            control.CHECK_PUBKEYS, control.validator_key_rows = [], lambda: [{"pubkey": ours}]
+            self.assertEqual(ask(t0 + 5)["state"], "due")
+            # Duties are kept a few seconds, but never into the next epoch.
+            duties.clear(); ask(t0 + 315); n = len([u for u in asked if "duties" in u])
+            ask(t0 + 318, fresh=False); self.assertEqual(len([u for u in asked if "duties" in u]), n)
+            duties[102] = [(ours, "115174", 3270)]
+            self.assertEqual(ask(t0 + 321, fresh=False)["state"], "due")
+            # Anything doubtful is "unknown", never "good".
+            duties.clear(); lag[0] = 9
+            self.assertIn("catching up", ask(t0 + 5)["text"])
+            lag[0], syncing[0] = 0, True
+            self.assertEqual(ask(t0 + 5)["state"], "unknown")
+            control._get_json = lambda url, timeout=3: (_ for _ in ()).throw(OSError("down"))
+            r = ask(t0 + 5); self.assertEqual(r["state"], "unknown"); self.assertIn("isn't answering", r["text"])
+            control.validator_key_rows = lambda: []
+            self.assertIn("VALIDATOR_PUBKEYS", ask(t0 + 5)["text"])
+        finally:
+            control._get_json, control.CHECK_PUBKEYS, control.validator_key_rows = orig
+            control._timing_cache.update(spec=None, duties=None)
+
+    def test_timing_line_on_confirm_screens(self):
+        self.assertEqual(self.c.get("/api/validator-timing", base_url=BASE).status_code, 401)  # signed out
+        self.login()
+        self.assertEqual(self.c.get("/api/validator-timing", base_url=BASE).status_code, 200)
+        self.status = with_validator(status=3.0)
+        tok = self.csrf("/")
+        shown = lambda name: 'id="timing"' in self.c.post(  # noqa: E731
+            f"/action/{name}", base_url=BASE, data={"csrf": tok}).get_data(as_text=True)
+        for name in control.ACTIONS:
+            self.assertEqual(shown(name), name in ("stop-validator", "restart-validator", "mev-on", "mev-off"), name)
+        self.status = with_validator(running=False)  # nothing signing, nothing to time
+        self.assertFalse(shown("mev-on"))
+
     def test_validator_stopped_is_a_problem_and_start_needs_no_password(self):
         self.login()
         self.status = with_validator(running=False)

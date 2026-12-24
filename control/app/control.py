@@ -88,6 +88,9 @@ ACTIONS = {
 
 # Actions that ask for the control page password again on the confirm screen.
 REAUTH_ACTIONS = {"stop-node", "stop-validator", "restart-validator", "mev-on", "mev-off"}
+# Actions that keep the validator from signing for a while: their confirm screen says whether
+# one of our blocks is due soon (validator_timing).
+TIMING_ACTIONS = {"stop-validator", "restart-validator", "mev-on", "mev-off"}
 # What can still run while the node is stopped on purpose.
 WHILE_STOPPED = {"start-node", "check-updates"}
 
@@ -263,7 +266,7 @@ def create_app(config=None):
                 abort(400, "Your session expired. Go back, reload the page and try again.")
         if request.endpoint not in ("login",) and not session.get("auth"):
             # Data endpoints answer 401 (scripts send you to sign in); pages redirect.
-            if request.endpoint in ("api_status", "console_lines") or request.path.startswith("/fragment/"):
+            if request.endpoint in ("api_status", "api_validator_timing", "console_lines") or request.path.startswith("/fragment/"):
                 abort(401)
             return redirect(url_for("login"))
         return None
@@ -286,7 +289,7 @@ def create_app(config=None):
         if "csrf" not in session:
             session["csrf"] = secrets.token_urlsafe(32)
         return {"csrf": session["csrf"], "hostname": PUBLIC_HOSTNAME or request.host, "ACTIONS": ACTIONS,
-                "REAUTH_ACTIONS": REAUTH_ACTIONS, "CHAIN": CHAIN, "CHECK_PUBKEYS": CHECK_PUBKEYS,
+                "REAUTH_ACTIONS": REAUTH_ACTIONS, "TIMING_ACTIONS": TIMING_ACTIONS, "CHAIN": CHAIN, "CHECK_PUBKEYS": CHECK_PUBKEYS,
                 "DEPOSIT_CONTRACT": DEPOSIT_CONTRACT, "EXPLORER": EXPLORER}
 
     # --- routes ------------------------------------------------------------
@@ -333,6 +336,10 @@ def create_app(config=None):
     @app.get("/api/status")
     def api_status():
         return jsonify(collect_status())
+
+    @app.get("/api/validator-timing")
+    def api_validator_timing():
+        return jsonify(validator_timing())
 
     @app.post("/action/<name>")
     def action(name):
@@ -786,6 +793,81 @@ def read_proposals():
             "upcoming": upcoming, "gaps": data.get("gaps") or [], "note": data.get("note"),
             "updated": updated, "stale": bool(updated) and now - updated > 600,
             "bad_recipient": [x for x in proposed if x.get("recipient_ok") is False]}
+
+
+# --- a good moment to stop or restart the validator --------------------------------
+# Block duties are known for the current and the next epoch only (5-11 minutes), so the best
+# moment is right after an epoch starts with none of ours in either. Advice only: nothing waits for it.
+TIMING_FRESH_SECONDS = 60   # this long into an epoch still counts as "just started"
+TIMING_MAX_LAG_SLOTS = 8    # further behind than this, Prysm's duties aren't worth trusting
+_timing_cache = {"spec": None, "duties": None}
+
+
+def _timing_spec():
+    """(genesis time, seconds per slot, slots per epoch); fixed for the chain, so asked once."""
+    if _timing_cache["spec"] is None:
+        cfg = _get_json(BEACON_URL + "/eth/v1/config/spec")["data"]
+        genesis = _get_json(BEACON_URL + "/eth/v1/beacon/genesis")["data"]
+        _timing_cache["spec"] = (int(genesis["genesis_time"]), int(cfg["SECONDS_PER_SLOT"]), int(cfg["SLOTS_PER_EPOCH"]))
+    return _timing_cache["spec"]
+
+
+def _timing_duties(epoch, keys, now):
+    """Our slots in this epoch and the next: sorted [(slot, validator index)]. Kept 10 s, never
+    into another epoch (the next epoch's duties can still change until it starts)."""
+    hit = _timing_cache["duties"]
+    if hit and hit[0] == (epoch, keys) and 0 <= now - hit[1] < 10:
+        return hit[2]
+    found = sorted((int(d["slot"]), d.get("validator_index"))
+                   for e in (epoch, epoch + 1)
+                   for d in _get_json(f"{BEACON_URL}/eth/v1/validator/duties/proposer/{e}")["data"]
+                   if d["pubkey"].lower() in keys)
+    _timing_cache["duties"] = ((epoch, keys), now, found)
+    return found
+
+
+def _span(seconds):
+    m, s = divmod(max(0, int(seconds)), 60)
+    return f"{m} min {s} s" if m else f"{s} s"
+
+
+def validator_timing(now=None):
+    """Is now a good moment to take the validator down? {"state": good|wait|due|unknown, "title", "text"}"""
+    now = time.time() if now is None else now
+
+    def unknown(why):
+        return {"state": "unknown", "title": "Can't tell if a block is due.", "text": why}
+    keys = frozenset(CHECK_PUBKEYS) | {r["pubkey"].lower() for r in validator_key_rows()}
+    if not keys:
+        return unknown("Set VALIDATOR_PUBKEYS in control/.env to see it here.")
+    try:
+        genesis, per_slot, per_epoch = _timing_spec()
+        sync = _get_json(BEACON_URL + "/eth/v1/node/syncing")["data"]
+        slot = int(now - genesis) // per_slot
+        if sync.get("is_syncing") or slot - int(sync["head_slot"]) > TIMING_MAX_LAG_SLOTS:
+            return unknown("Prysm is catching up with the chain.")
+        epoch = slot // per_epoch
+        duties = _timing_duties(epoch, keys, now)
+    except Exception:  # noqa: BLE001 - Prysm down, restarting or answering something unexpected
+        return unknown("Prysm isn't answering.")
+    start = lambda s: genesis + s * per_slot  # noqa: E731
+    # A slot stays "due" until the one after it is over, so the block has time to get out.
+    due = [(s, idx) for s, idx in duties if s >= slot - 1]
+    if due:
+        s, idx = due[0]
+        who = f" for #{idx}" if idx else ""
+        when = datetime.fromtimestamp(start(s), ZONE).strftime("%H:%M:%S %Z")
+        left = start(s) - now
+        text = f"{when}{who}, in {_span(left)}. Wait until it's done." if left > 0 else f"{when}{who}, right now. Wait until it's done."
+        return {"state": "due", "title": "Block due:", "text": text}
+    into = now - start(epoch * per_epoch)
+    if into < TIMING_FRESH_SECONDS:
+        clear = (start((epoch + 2) * per_epoch) - now) // 60
+        return {"state": "good", "title": "Good time now:",
+                "text": f"a new epoch just started and no block of yours is due for at least {int(clear)} minutes."}
+    return {"state": "wait", "title": "Better to wait:",
+            "text": f"nothing is scheduled, but you'll see further ahead when the next epoch starts, in "
+                    f"{_span(start((epoch + 1) * per_epoch) - now)}."}
 
 
 # --- earnings ------------------------------------------------------------------

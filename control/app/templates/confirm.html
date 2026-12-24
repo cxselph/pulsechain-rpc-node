@@ -12,6 +12,10 @@
   {% elif name == 'rollback' %}
   <p class="hint">Back to <code>{{ repo.get('rollback_to') }}</code>. The update will show as available again afterwards.</p>
   {% endif %}
+  {% if name in TIMING_ACTIONS and (s.get('validator') or {}).get('running') %}
+  {# Filled in by app.js every 2 s. Advice only: the button below always works. #}
+  <p class="timing" id="timing" data-src="{{ url_for('api_validator_timing') }}"><strong aria-live="polite">Checking for a block due soon…</strong> <span></span></p>
+  {% endif %}
   <form method="post" action="{{ url_for('action', name=name) }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="confirmed" value="yes">

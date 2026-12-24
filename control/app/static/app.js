@@ -54,6 +54,39 @@
   }).observe(box, { childList: true });
 })();
 
+// Confirm screens that take the validator down: is one of our blocks due soon? Asked every 2 s.
+// A failed check replaces the old answer, so "Good time now" never lingers.
+(function () {
+  const line = document.getElementById("timing");
+  if (!line) return;
+  const title = line.querySelector("strong"), text = line.querySelector("span");
+  const put = (el, value) => { if (el.textContent !== value) el.textContent = value; };
+  function show(d) {
+    line.className = "timing " + d.state;
+    put(title, d.title); put(text, d.text);
+  }
+  const failed = { state: "unknown", title: "Can't tell if a block is due.", text: "The control page isn't answering." };
+  let timer = null, busy = false;
+  async function tick() {
+    clearTimeout(timer);
+    if (busy) return;
+    busy = true;
+    if (!document.hidden) {
+      try {
+        const r = await fetch(line.dataset.src, { credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(8000) });
+        if (r.status === 401) { location.href = "/login"; return; }
+        show(r.ok ? await r.json() : failed);
+      } catch (e) { show(failed); }
+    }
+    busy = false;
+    timer = setTimeout(tick, 2000);
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) show({ state: "unknown", title: "Checking for a block due soon…", text: "" }); else tick();
+  });
+  tick();
+})();
+
 // Wallet card: copy buttons, and "Add to MetaMask" when a wallet is injected.
 (function () {
   document.addEventListener("click", async (ev) => {
