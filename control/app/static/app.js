@@ -87,6 +87,54 @@
   tick();
 })();
 
+// Validator card: the same answer in a few words, right of the headline. Asked every 5 s and
+// counted down in between; put back after each refresh of the status block.
+(function () {
+  const box = document.getElementById("status");
+  if (!box) return;
+  const LABEL = { good: ["good", "Good time now"], wait: ["warn", "Better to wait"], due: ["bad", "Block due"], unknown: ["hint", "Can't tell"] };
+  let last = null, busy = false, asked = 0;  // last: { state, end } (end: when the countdown is over)
+  function draw() {
+    const line = document.getElementById("card-timing");
+    if (!line) return;
+    const [cls, label] = last ? LABEL[last.state] || LABEL.unknown : ["hint", ""];
+    let rest = "";
+    if (last && last.end !== null) {
+      const s = Math.max(0, Math.round((last.end - Date.now()) / 1000));
+      const left = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+      rest = last.state === "due" ? (s ? ` · ${left} to block` : " · now") : ` · next epoch ${left}`;
+    }
+    const title = line.querySelector("strong"), text = line.querySelector("span");
+    if (title.className !== cls) title.className = cls;
+    if (title.textContent !== label) title.textContent = label;
+    if (text.textContent !== rest) text.textContent = rest;
+  }
+  async function ask() {
+    const line = document.getElementById("card-timing");
+    if (!line || busy) return;
+    busy = true; asked = Date.now();
+    try {
+      const r = await fetch(line.dataset.src, { credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(8000) });
+      if (r.status === 401) { location.href = "/login"; return; }
+      const d = r.ok ? await r.json() : { state: "unknown", seconds: null };
+      last = { state: d.state, end: d.seconds === null ? null : Date.now() + d.seconds * 1000 };
+    } catch (e) { last = { state: "unknown", end: null }; }
+    busy = false;
+    draw();
+  }
+  function tick() {
+    if (document.hidden) return;
+    draw();
+    const over = last && last.end !== null && last.end <= Date.now();
+    if (over || Date.now() - asked >= 5000) ask();
+  }
+  // Coming back to the tab: never show the answer from before.
+  document.addEventListener("visibilitychange", () => { last = null; draw(); if (!document.hidden) ask(); });
+  new MutationObserver(draw).observe(box, { childList: true });
+  setInterval(tick, 1000);
+  ask();
+})();
+
 // Wallet card: copy buttons, and "Add to MetaMask" when a wallet is injected.
 (function () {
   document.addEventListener("click", async (ev) => {

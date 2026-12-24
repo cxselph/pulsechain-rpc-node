@@ -531,12 +531,15 @@ class AppTest(unittest.TestCase):
             control._timing_cache.update(spec=None, duties=None)
             duties[100] = [(other, "7", 3205)]  # someone else's block doesn't count
             r = ask(t0 + 5); self.assertEqual(r["state"], "good"); self.assertIn("at least 10 minutes", r["text"])
+            self.assertEqual(r["seconds"], 315)  # to the next epoch
             self.assertEqual(ask(t0 + 59)["state"], "good")
             r = ask(t0 + 190); self.assertEqual(r["state"], "wait"); self.assertIn("in 2 min 10 s", r["text"])
+            self.assertEqual(r["seconds"], 130)
             # Ours in the next epoch: due, even right after an epoch starts.
             duties[101] = [(ours, "115174", 3240)]
             r = ask(t0 + 5); self.assertEqual(r["state"], "due")
-            self.assertIn("for #115174, in 6 min 35 s", r["text"])
+            self.assertIn("for #115174, in 6 min 35 s", r["text"]); self.assertEqual(r["seconds"], 395)  # to the block
+            self.assertEqual(ask(t0 + 405)["seconds"], 0)
             # Still due during its slot and the one after, then over.
             self.assertIn("right now", ask(t0 + 400)["text"]); self.assertEqual(ask(t0 + 419)["state"], "due")
             self.assertEqual(ask(t0 + 420)["state"], "wait")
@@ -550,7 +553,7 @@ class AppTest(unittest.TestCase):
             self.assertEqual(ask(t0 + 321, fresh=False)["state"], "due")
             # Anything doubtful is "unknown", never "good".
             duties.clear(); lag[0] = 9
-            self.assertIn("catching up", ask(t0 + 5)["text"])
+            self.assertIn("catching up", ask(t0 + 5)["text"]); self.assertIsNone(ask(t0 + 5)["seconds"])
             lag[0], syncing[0] = 0, True
             self.assertEqual(ask(t0 + 5)["state"], "unknown")
             control._get_json = lambda url, timeout=3: (_ for _ in ()).throw(OSError("down"))
@@ -571,7 +574,10 @@ class AppTest(unittest.TestCase):
             f"/action/{name}", base_url=BASE, data={"csrf": tok}).get_data(as_text=True)
         for name in control.ACTIONS:
             self.assertEqual(shown(name), name in ("stop-validator", "restart-validator", "mev-on", "mev-off"), name)
+        card = lambda: 'id="card-timing"' in self.c.get("/", base_url=BASE).get_data(as_text=True)  # noqa: E731
+        self.assertTrue(card())
         self.status = with_validator(running=False)  # nothing signing, nothing to time
+        self.assertFalse(card())
         self.assertFalse(shown("mev-on"))
 
     def test_validator_stopped_is_a_problem_and_start_needs_no_password(self):
