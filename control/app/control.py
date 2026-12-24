@@ -70,6 +70,11 @@ ACTIONS = {
     "start-validator": ("Start the validator",
                         "Starts the validator client again. Doppelganger protection makes it wait 2-3 epochs "
                         "(about 10-16 minutes) before it signs."),
+    "restart-validator": ("Restart the validator",
+                          "Recreates the validator client, so a new version from an update or a changed setting in "
+                          "validator/.env takes effect. The start checks run first; if one fails, nothing is stopped. "
+                          "Afterwards every key waits 2-3 epochs (about 10-16 minutes, doppelganger protection) before it "
+                          "signs, and misses those attestations. The node keeps running."),
     "mev-on": ("Switch MEV-Boost on",
                "Starts the MEV-Boost sidecar and checks the relay answers (if it doesn't, nothing changes). Then Prysm "
                "restarts (about a minute; go-pulse keeps running) and the validator restarts and waits 2-3 epochs "
@@ -82,7 +87,7 @@ ACTIONS = {
 }
 
 # Actions that ask for the control page password again on the confirm screen.
-REAUTH_ACTIONS = {"stop-node", "stop-validator", "mev-on", "mev-off"}
+REAUTH_ACTIONS = {"stop-node", "stop-validator", "restart-validator", "mev-on", "mev-off"}
 # What can still run while the node is stopped on purpose.
 WHILE_STOPPED = {"start-node", "check-updates"}
 
@@ -1295,7 +1300,7 @@ def action_blocked(name, s):
         return "The node is stopped on purpose. Press Start node first."
     if name == "stop-node" and s.get("stopped"):
         return "The node is already stopped."
-    if name in ("stop-validator", "start-validator"):
+    if name in ("stop-validator", "start-validator", "restart-validator"):
         v = s.get("validator") or {}
         if not v.get("enabled") or not v.get("exists"):
             return "The validator isn't switched on. Switching it on is done over SSH: sudo ./validator/enable.sh"
@@ -1303,6 +1308,10 @@ def action_blocked(name, s):
             return "The validator is already stopped."
         if name == "start-validator" and v.get("running"):
             return "The validator is already running."
+        if name == "restart-validator" and not v.get("running"):
+            return "The validator is stopped. Press Start the validator instead."
+        if name == "restart-validator" and not v.get("restart_ready"):
+            return "The validator restart isn't installed yet. Run ./control/install.sh once over SSH."
     if name in ("mev-on", "mev-off"):
         m = s["helper"].get("mev")
         if m is None:

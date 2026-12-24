@@ -1,11 +1,12 @@
 [Unit]
-Description=Switch MEV-Boost on or off for the control page (pulsechain-rpc-node)
+Description=Switch MEV-Boost or restart the validator for the control page (pulsechain-rpc-node)
 After=docker.service
 
 [Service]
 # Root: mev/mev.sh writes validator/.env and ${DATA_DIR}/mev and restarts the
-# validator through its root-only start checks. The script it runs is a
-# root-owned copy (install.sh) that accepts only "on <id>" / "off <id>".
+# validator through its root-only start checks (validator/restart.sh). The script it
+# runs is a root-owned copy (install.sh) that accepts only "on <id>", "off <id>" and
+# "restart-validator <id>".
 Type=oneshot
 User=root
 ExecStart=/usr/local/lib/pulsechain-rpc-node/node-control-mev.sh @REPO@

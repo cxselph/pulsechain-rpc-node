@@ -156,6 +156,9 @@ grep -q '"pulse-validator")' "${ROOT}/control/node-control.py" && pass "watchdog
   || fail "pulse-validator should be in the watchdog's NODE_CLIENTS"
 grep -qx '\.env' "${ROOT}/.gitignore" && pass "validator/.env is gitignored" || fail ".env should be gitignored"
 
+awk '/val_preflight_problems/{c=NR} /val_compose pull/{p=NR} /^val_stop$/{s=NR} /up -d --force-recreate/{u=NR} END{exit !(c && p && s && u && c<p && p<s && s<u)}' "${VAL}/restart.sh" \
+  && pass "restart.sh: checks, then download, then stop, then recreate" || fail "restart.sh must check and download before it stops the validator"
+
 # Every script is documented, and the runbook covers the procedures that can go wrong.
 for f in "${VAL}"/*.sh; do
   s="$(basename "${f}")"; [[ "${s}" == lib.sh ]] && continue

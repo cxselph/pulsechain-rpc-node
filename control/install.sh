@@ -48,7 +48,7 @@ $SUDO install -d -m 0755 -o "${OWNER}" -g "${OWNER_GROUP}" "${CONTROL_VAR}" "${C
 # ${OWNER} through the group (setgid keeps new files in ${OWNER_GROUP}).
 $SUDO install -d -m 2770 -o "${CONTROL_UID}" -g "${OWNER_GROUP}" "${CONTROL_VAR}/requests"
 $SUDO install -d -m 0755 "${DATA_DIR}/control"
-# MEV-Boost on/off from the page: ${OWNER} leaves the request, root writes the result.
+# MEV-Boost on/off and Restart validator from the page: ${OWNER} leaves the request, root writes the result.
 $SUDO install -d -m 0700 -o "${OWNER}" -g "${OWNER_GROUP}" "${CONTROL_VAR}/mev-request"
 $SUDO install -d -m 0755 -o root -g root "${CONTROL_VAR}/mev-result"
 ok "Directories ready"
@@ -60,8 +60,8 @@ for unit in node-control.path node-control.service node-control-refresh.service 
     "${CONTROL_DIR}/systemd/${unit}" | $SUDO tee "/etc/systemd/system/${unit}" >/dev/null
   $SUDO chmod 0644 "/etc/systemd/system/${unit}"
 done
-# MEV-Boost on/off (root): a root-owned copy of control/mev-switch.sh, which only
-# runs mev/mev.sh on|off --yes for a well-formed request.
+# MEV-Boost on/off and Restart validator (root): a root-owned copy of control/mev-switch.sh,
+# which only runs mev/mev.sh on|off --yes or validator/restart.sh for a well-formed request.
 $SUDO install -d -m 0755 /usr/local/lib/pulsechain-rpc-node
 $SUDO install -m 0755 -o root -g root "${CONTROL_DIR}/mev-switch.sh" /usr/local/lib/pulsechain-rpc-node/node-control-mev.sh
 for unit in node-control-mev.path node-control-mev.service; do

@@ -148,7 +148,12 @@ printf 'on 0123456789abcdef\n' > "${TMP}/req/request"; sw
   && pass "mev-switch.sh runs mev.sh on --yes and records the result" || fail "mev-switch.sh did not run 'on' as asked"
 printf 'off fedcba9876543210\n' > "${TMP}/req/request"; sw
 grep -q '"word": "off", "rc": 1' "${TMP}/out/result.json" && pass "mev-switch.sh records a failing run" || fail "mev-switch.sh should record mev.sh's exit code"
-for bad in 'on; rm -rf /' 'on 0123' 'restart 0123456789abcdef' 'on 0123456789abcdef extra' '--yes 0123456789abcdef'; do
+mkdir -p "${fake}/validator"; printf '#!/usr/bin/env bash\necho "restart.sh args=$#"\n' > "${fake}/validator/restart.sh"; chmod +x "${fake}/validator/restart.sh"
+printf 'restart-validator 00112233445566aa\n' > "${TMP}/req/request"; sw
+grep -q '"id": "00112233445566aa", "word": "restart-validator", "rc": 0' "${TMP}/out/result.json" \
+  && [[ "$(cat "${TMP}/out/00112233445566aa.log")" == 'restart.sh args=0' ]] \
+  && pass "mev-switch.sh runs validator/restart.sh for restart-validator" || fail "mev-switch.sh did not run validator/restart.sh as asked"
+for bad in 'on; rm -rf /' 'on 0123' 'restart 0123456789abcdef' 'restart-validator' 'restart-validator 0123456789abcdef --yes' 'on 0123456789abcdef extra' '--yes 0123456789abcdef'; do
   cp "${TMP}/out/result.json" "${TMP}/before.json"
   printf '%s\n' "${bad}" > "${TMP}/req/request"; sw
   cmp -s "${TMP}/out/result.json" "${TMP}/before.json" && [[ ! -e "${TMP}/req/request" ]] \

@@ -473,6 +473,34 @@ class AppTest(unittest.TestCase):
         with open(os.path.join(self.req, self.requests()[0])) as fh:
             self.assertEqual(json.load(fh)["action"], "stop-validator")
 
+    def test_restart_validator_button(self):
+        self.login()
+        page = lambda: self.c.get("/", base_url=BASE).get_data(as_text=True)  # noqa: E731
+        button = r'<button (disabled)?\s*>Restart the validator</button>'
+        # Root script not installed (or too old): greyed out, says how, and refused.
+        self.status = with_validator(status=3.0)
+        html = page(); self.assertEqual(re.search(button, html).group(1), "disabled")
+        self.assertIn("Restart needs a one-time", html)
+        self.assertIn("isn't installed", control.action_blocked("restart-validator", self.status))
+        self.status["validator"]["restart_ready"] = True
+        html = page(); self.assertIsNone(re.search(button, html).group(1))
+        self.assertNotIn("Restart needs a one-time", html); self.assertIn("Stop the validator", html)
+        self.assertIsNone(control.action_blocked("restart-validator", self.status))
+        tok = self.csrf("/")
+        html = self.c.post("/action/restart-validator", base_url=BASE, data={"csrf": tok}).get_data(as_text=True)
+        self.assertIn('name="password"', html); self.assertIn("Yes, restart the validator", html)
+        r = self.c.post("/action/restart-validator", base_url=BASE, data={"csrf": tok, "confirmed": "yes", "password": "no"})
+        self.assertEqual(r.status_code, 401); self.assertEqual(self.requests(), [])
+        r = self.c.post("/action/restart-validator", base_url=BASE, data={"csrf": tok, "confirmed": "yes", "password": PASSWORD})
+        self.assertEqual(r.status_code, 302)
+        with open(os.path.join(self.req, self.requests()[0])) as fh:
+            self.assertEqual(json.load(fh)["action"], "restart-validator")
+        # Stopped: Start only.
+        self.status = with_validator(running=False)
+        self.status["validator"]["restart_ready"] = True
+        self.assertNotIn("/action/restart-validator", page())
+        self.assertIn("Press Start", control.action_blocked("restart-validator", self.status))
+
     def test_validator_stopped_is_a_problem_and_start_needs_no_password(self):
         self.login()
         self.status = with_validator(running=False)

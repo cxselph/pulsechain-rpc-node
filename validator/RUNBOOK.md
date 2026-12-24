@@ -30,8 +30,8 @@ Only after the node has met its readiness bar, and the keys were generated **off
 - **Rebooting the VM or host:** just shut down cleanly. Docker stops the validator with the rest and starts it again on boot.
 - **Stop node / Start node** (control page, or `./stop.sh` / `./start.sh`) stop the validator first and bring it back afterwards.
 - **Stop validator / Start validator** (control page, or `./validator/stop.sh` / `./validator/resume.sh`): a validator stopped this way stays down through node restarts and reboots until you start it again.
-- **Updates:** Apply update never restarts the validator. When an update changes `validator/` (for example a new image pin), it lists `sudo ./validator/restart.sh` as a manual step. Run it when convenient. `restart.sh` runs the start checks again.
-- **Changing the fee recipient:** edit `validator/.env`, then `sudo ./validator/restart.sh`.
+- **Updates:** Apply update never restarts the validator. When an update changes `validator/` (for example a new image pin), it lists `sudo ./validator/restart.sh` as a manual step. Run it when convenient, or press **Restart the validator** on the control page (same script). `restart.sh` runs the start checks again.
+- **Changing the fee recipient:** edit `validator/.env`, then `sudo ./validator/restart.sh` or **Restart the validator** on the control page.
 
 ## 3. Moving the validator to another machine (or a rebuilt VM)
 

@@ -246,7 +246,14 @@
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <button class="{{ 'danger' if v.running else 'primary' }}" {{ 'disabled' if busy or not h or s.stopped }}>{{ ACTIONS[vname][0] }}</button>
     </form>
+    {% if v.running %}
+    <form method="post" action="{{ url_for('action', name='restart-validator') }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button {{ 'disabled' if busy or not h or s.stopped or not v.restart_ready }}>{{ ACTIONS['restart-validator'][0] }}</button>
+    </form>
+    {% endif %}
   </div>
+  {% if v.running and h and not v.restart_ready %}<p class="hint">Restart needs a one-time <code>./control/install.sh</code> over SSH. Until then: <code>sudo ./validator/restart.sh</code></p>{% endif %}
   {% if s.stopped %}<p class="hint">Start the node first.</p>{% endif %}
   <p class="hint" id="validator-checks"><a href="{{ url_for('validator_check', mode='deposits') }}">Check deposits</a> · <a href="{{ url_for('validator_check', mode='status') }}">Check status &amp; withdrawal</a>{% if v.proposals %} · <a href="{{ url_for('validator_proposals') }}">All proposals</a>{% endif %}{% if v.mev %} · <a href="{{ url_for('validator_mev') }}">Check MEV-Boost</a>{% endif %} · <a href="{{ url_for('console') }}">Log</a> · <a href="/grafana/d/pulse-validator" target="grafana" rel="noopener">Grafana</a></p>
   {% if not CHECK_PUBKEYS %}<p class="hint">Add <code>VALIDATOR_PUBKEYS=0x…</code> to <code>control/.env</code> so these check your key without pasting it.</p>{% endif %}
