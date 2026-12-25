@@ -759,6 +759,16 @@ class AppTest(unittest.TestCase):
         self.assertIn("101–109", html); self.assertIn("50%", html)
         self.assertIn('data-src="/fragment/proposals"', html)  # refreshes itself (app.js)
 
+    def test_graffiti_on_card_and_list(self):
+        self.login()
+        row = self.proposed(3210, 25_000_000)
+        row["graffiti"] = "<b>hi</b> there"
+        self.write_proposals([row, self.proposed(3100, 24_999_890)])  # the second has none recorded yet
+        self.status = with_validator(status=3.0)
+        for url in ("/", "/validator/proposals"):
+            html = self.c.get(url, base_url=BASE).get_data(as_text=True)
+            self.assertIn("&lt;b&gt;hi&lt;/b&gt; there", html, url)  # shown, and escaped
+
     def test_proposals_page_refresh_shows_new_duty(self):
         self.login()
         self.write_proposals([self.proposed(3210, 25_000_000)])
@@ -1007,7 +1017,7 @@ class AppTest(unittest.TestCase):
     def test_block_page_lists_transactions(self):
         self.assertEqual(self.c.get("/validator/block/25000000", base_url=BASE).status_code, 302)  # signed out
         self.login()
-        self.write_proposals([self.proposed(3210, 25_000_000)])
+        self.write_proposals([dict(self.proposed(3210, 25_000_000), graffiti="hello there")])
         a, b = "0x" + "a1" * 20, "0x" + "b2" * 20
         blk = {"hash": "0x" + "ee" * 32, "timestamp": hex(1_764_000_000), "miner": self.FEE, "baseFeePerGas": hex(100),
                "gasUsed": hex(63000), "gasLimit": hex(30_000_000), "transactions": [
@@ -1025,6 +1035,7 @@ class AppTest(unittest.TestCase):
             return blk if method == "eth_getBlockByNumber" else receipts
         control._rpc = rpc
         html = self.c.get("/validator/block/25000000", base_url=BASE).get_data(as_text=True)
+        self.assertIn("<dt>Graffiti</dt><dd>hello there</dd>", html)
         self.assertEqual(calls[0], ("eth_getBlockByNumber", [hex(25_000_000), True]))
         self.assertIn("0xa1a1a1…a1a1", html); self.assertIn("new contract", html); self.assertIn("failed", html)
         self.assertIn("0xa9059cbb", html); self.assertIn("5.00", html)

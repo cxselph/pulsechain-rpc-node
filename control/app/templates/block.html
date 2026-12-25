@@ -11,6 +11,7 @@
   <span>Someone traded just before and just after another user's swap on the same pool, at that user's expense. {% if p.builder %}A builder built this block (MEV-Boost), so it was signed without seeing its contents.{% else %}This block was built locally from the public mempool.{% endif %} The marked rows below show who did what.</span></div>{% endif %}
 <section class="card">
   <dl>
+    <dt>Graffiti</dt><dd>{{ p.graffiti or 'none' }}</dd>
     <dt>Transactions</dt><dd>{{ b.count | num }}</dd>
     <dt>Gas used</dt><dd>{{ b.gas_used | num }} of {{ b.gas_limit | num }}{% if b.gas_limit %} ({{ '%.0f%%' % (100 * b.gas_used / b.gas_limit) }}){% endif %}</dd>
     {% if p.builder %}
