@@ -58,8 +58,8 @@ class FakeNode:
         raise AssertionError(url)
 
 
-def block(proposer, number, txs=2, recipient=FEE, base_fee=100):
-    return {"proposer_index": str(proposer), "body": {"execution_payload": {
+def block(proposer, number, txs=2, recipient=FEE, base_fee=100, graffiti=b""):
+    return {"proposer_index": str(proposer), "body": {"graffiti": "0x" + graffiti.ljust(32, b"\0").hex(), "execution_payload": {
         "block_number": str(number), "block_hash": "0x" + "ee" * 32, "fee_recipient": recipient,
         "transactions": ["0x02"] * txs, "gas_used": "42000", "gas_limit": "30000000",
         "base_fee_per_gas": str(base_fee)}}}
@@ -144,6 +144,39 @@ class ProposalsTest(unittest.TestCase):
         self.assertIn("proposed block 5 at slot 3201 by a builder (3 transactions)", log)
         self.assertNotIn("builder", by[3202])
         self.assertEqual((by[3202]["recipient_ok"], by[3202]["tips_wei"]), (False, str(21000 * 50)))
+
+    def test_graffiti_recorded_and_filled_in_for_older_proposals(self):
+        slots = list(range(3201, 3208))
+        self.node.duties[100] = [(s, PK, 77) for s in slots]
+        self.node.head = 3215
+        for s in slots:
+            self.node.blocks[s] = block(77, s, txs=0, graffiti=b"hello \xf0\x9f\x92\x9c")
+        self.node.blocks[3207] = block(77, 3207, txs=0)
+        self.run_once()
+        got = {p["slot"]: p["graffiti"] for p in self.data()["proposals"]}
+        self.assertEqual((got[3201], got[3207]), ("hello \U0001f49c", ""))
+        # A record from before graffiti was kept: filled in a few per run, newest first.
+        d = self.data()
+        for p in d["proposals"]:
+            del p["graffiti"]
+        pr.write_json(os.path.join(self.tmp, "proposals.json"), d)
+        del self.node.blocks[3206]                      # Prysm no longer has this one
+        self.run_once()
+        rows = {p["slot"]: p for p in self.data()["proposals"]}
+        self.assertEqual(sorted(s for s in rows if "graffiti" in rows[s]), slots[-pr.GRAFFITI_PER_RUN:])
+        self.assertIsNone(rows[3206]["graffiti"])
+        self.assertEqual(rows[3206]["status"], "proposed")
+        self.run_once()
+        self.assertTrue(all("graffiti" in p for p in self.data()["proposals"]))
+        before = len(self.node.calls)
+        self.run_once()
+        self.assertFalse([c for c in self.node.calls[before:] if "/blocks/" in c], "asks once per block")
+
+    def test_graffiti_text(self):
+        g = lambda raw: pr.graffiti_text({"body": {"graffiti": "0x" + raw.hex()}})  # noqa: E731
+        self.assertEqual(g(b"vouch.run" + b"\0" * 23), "vouch.run")
+        self.assertEqual(g(b"a\nb\xff" + b"\0" * 28), "a b\ufffd")
+        self.assertEqual((g(b"\0" * 32), pr.graffiti_text({}), pr.graffiti_text({"body": {"graffiti": "zz"}})), ("", "", ""))
 
     def test_waits_for_settle_and_sync(self):
         self.node.duties[100] = [(3210, PK, 77)]

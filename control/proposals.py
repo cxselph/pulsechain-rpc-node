@@ -9,8 +9,9 @@ Read-only towards the node: it only asks this node's own APIs.
      can still change until that epoch starts.
   2. Once a duty's slot is a few slots old (and Prysm is synced), the block at
      that slot (GET /eth/v2/beacon/blocks/<slot>): its execution payload gives
-     the block number, transaction count and fee recipient. No block, or one by
-     another proposer, means the proposal was missed.
+     the block number, transaction count and fee recipient, and its body the
+     graffiti. No block, or one by another proposer, means the proposal was
+     missed. Proposals recorded before graffiti was kept get it filled in.
   3. go-pulse's receipts for that block (eth_getBlockReceipts) give the priority
      fees (tips) the fee recipient earned: gasUsed x (effectiveGasPrice - baseFee).
   4. A block whose fee recipient isn't ours came from a builder (MEV-Boost): the
@@ -33,6 +34,7 @@ import urllib.request
 KEEP = 500             # proposals kept in the file
 BACKFILL_EPOCHS = 270  # after a gap (VM off, long update), look back this far (~1 day at 32 x 10 s)
 EPOCHS_PER_RUN = 20    # past epochs asked per run (each may make Prysm replay state)
+GRAFFITI_PER_RUN = 5   # older proposals whose graffiti is filled in per run
 SETTLE_SLOTS = 3       # resolve a slot only once it is this many slots behind the head
 PUBKEY_RE = re.compile(r"0x[0-9a-f]{96}")
 FAR_FUTURE = 2**64 - 1
@@ -93,6 +95,16 @@ def builder_payment_wei(txs, receipts, builder, ours):
                 and ok.get(tx.get("hash"), True)):
             total += int(tx.get("value") or "0x0", 16)
     return total
+
+
+def graffiti_text(block):
+    """The block's graffiti (32 bytes, zero-padded) as printable text; "" when there is none."""
+    try:
+        raw = bytes.fromhex(((block.get("body") or {}).get("graffiti") or "").removeprefix("0x"))
+    except ValueError:
+        return ""
+    text = raw.rstrip(b"\0").decode("utf-8", "replace")
+    return "".join(c if c.isprintable() else " " for c in text).strip()
 
 
 def tips_wei(receipts, base_fee):
@@ -198,10 +210,25 @@ class Tracker:
             p = props[slot]
             if p["status"] == "scheduled" and slot <= head - SETTLE_SLOTS:
                 self.resolve(p)
+        self.fill_graffiti(props)
         self.data["proposals"] = [props[s] for s in sorted(props)][-KEEP:]
         self.data["head_slot"] = head
         self.save(now)
         return self.log
+
+    def fill_graffiti(self, props):
+        """Proposals recorded before graffiti was kept: read it from their blocks, newest first."""
+        todo = [p for _, p in sorted(props.items(), reverse=True)
+                if p["status"] == "proposed" and "graffiti" not in p]
+        for p in todo[:GRAFFITI_PER_RUN]:
+            try:
+                p["graffiti"] = graffiti_text(
+                    http_json(f"{self.beacon}/eth/v2/beacon/blocks/{p['slot']}")["data"]["message"])
+            except NotFound:
+                p["graffiti"] = None  # Prysm no longer has the block: don't ask again
+            except Exception as e:  # noqa: BLE001 - only decoration: try again next run
+                self.log.append(f"graffiti at slot {p['slot']} unavailable: {e}")
+                return
 
     def resolve(self, p):
         try:
@@ -217,7 +244,7 @@ class Tracker:
         payload = (block.get("body") or {}).get("execution_payload") or {}
         number = int(payload.get("block_number", 0))
         recipient = (payload.get("fee_recipient") or "").lower()
-        p.update(status="proposed", block_number=number, block_hash=payload.get("block_hash"),
+        p.update(status="proposed", graffiti=graffiti_text(block), block_number=number, block_hash=payload.get("block_hash"),
                  txs=len(payload.get("transactions") or []), gas_used=int(payload.get("gas_used", 0)),
                  gas_limit=int(payload.get("gas_limit", 0)), fee_recipient=recipient,
                  recipient_ok=(recipient == self.fee_recipient) if self.fee_recipient else None)

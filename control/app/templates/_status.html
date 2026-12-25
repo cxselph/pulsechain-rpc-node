@@ -238,7 +238,7 @@
     <dt>Proposed</dt><dd>{{ pr.proposed | num }}{% if pr.missed %} · <span class="bad">{{ pr.missed | num }} missed</span>{% endif %}{% if pr.proposed %} · {{ pr.txs | num }} transactions{% endif %}</dd>
     {% if pr.upcoming %}<dt>Next</dt><dd>slot {{ pr.upcoming[0].slot | num }} · {{ pr.upcoming[0].time | when }}</dd>{% endif %}
     {% for x in (pr.proposals | rejectattr('status', 'equalto', 'scheduled') | list)[:3] %}
-    <dt>{{ x.time | when }}</dt><dd>{% if x.status == 'proposed' %}<a href="{{ url_for('validator_block', number=x.block_number) }}">block {{ x.block_number | num }}</a> · {{ x.txs | num }} txs · {{ x.tips_wei | pls }} PLS{% if x.builder %} <span class="hint">builder</span>{% endif %}{% else %}<span class="bad">missed</span> (slot {{ x.slot | num }}){% endif %}</dd>
+    <dt>{{ x.time | when }}</dt><dd>{% if x.status == 'proposed' %}<a href="{{ url_for('validator_block', number=x.block_number) }}">block {{ x.block_number | num }}</a> · {{ x.txs | num }} txs · {{ x.tips_wei | pls }} PLS{% if x.builder %} <span class="hint">builder</span>{% endif %}{% if x.graffiti %} <span class="hint">“{{ x.graffiti }}”</span>{% endif %}{% else %}<span class="bad">missed</span> (slot {{ x.slot | num }}){% endif %}</dd>
     {% endfor %}
   </dl>
   {% if not pr.proposals and not pr.upcoming %}<p class="hint">{{ pr.note or "None yet. Each validator is picked at random to propose now and then, so it can take days or weeks." if pr.exists else "Not checked yet: the watchdog looks every minute once VALIDATOR_PUBKEYS is set in control/.env." }}</p>{% endif %}
