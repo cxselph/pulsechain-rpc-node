@@ -87,7 +87,7 @@
   tick();
 })();
 
-// Validator card: the same answer in a few words, right of the headline. Asked every 5 s and
+// Validator card and Block proposals page: the same answer in a few words, right of the headline. Asked every 5 s and
 // counted down in between; put back after each refresh of the status block.
 (function () {
   const box = document.getElementById("status");

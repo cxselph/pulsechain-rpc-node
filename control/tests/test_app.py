@@ -574,7 +574,11 @@ class AppTest(unittest.TestCase):
             f"/action/{name}", base_url=BASE, data={"csrf": tok}).get_data(as_text=True)
         for name in control.ACTIONS:
             self.assertEqual(shown(name), name in ("stop-validator", "restart-validator", "mev-on", "mev-off"), name)
-        card = lambda: 'id="card-timing"' in self.c.get("/", base_url=BASE).get_data(as_text=True)  # noqa: E731
+        def card():
+            on = {'id="card-timing"' in self.c.get(url, base_url=BASE).get_data(as_text=True)
+                  for url in ("/", "/validator/proposals")}
+            self.assertEqual(len(on), 1, "the card and the proposals page agree")
+            return on.pop()
         self.assertTrue(card())
         self.status = with_validator(running=False)  # nothing signing, nothing to time
         self.assertFalse(card())

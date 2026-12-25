@@ -2,7 +2,11 @@
 {% block title %}Block proposals{% endblock %}
 {% block content %}
 <p><a href="{{ url_for('index') }}#validator">← Back</a></p>
+<div class="headline">
 <h1>Block proposals</h1>
+{# The Validator card's timing line and countdown (app.js fills it in). #}
+{% if v.running %}<p id="card-timing" data-src="{{ url_for('api_validator_timing') }}"><strong></strong><span class="hint"></span></p>{% endif %}
+</div>
 <p class="hint">Read-only. Every minute the watchdog asks this node's Prysm which slots the validator is due to propose,
   then reads each block once its slot has passed. Paid to you: for a block built here, the priority fees (tips) the
   transactions paid the fee recipient (the base fee is burned); for a builder's block (MEV-Boost), the builder's
