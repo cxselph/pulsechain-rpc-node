@@ -145,6 +145,57 @@ class ProposalsTest(unittest.TestCase):
         self.assertNotIn("builder", by[3202])
         self.assertEqual((by[3202]["recipient_ok"], by[3202]["tips_wei"]), (False, str(21000 * 50)))
 
+    def second_address_block(self):
+        # Block 28,401,598 (2026-12-25): tips to one builder address, our payment, last in
+        # the block, from another.
+        tips_to, payer = "0xcc67db0d9fb851667104a779dfc47dea9550e0d6", "0xbeb2b23ddaaf6dcc650a9e7370b04686ce1dd968"
+        self.node.duties[100] = [(3201, PK, 77)]
+        self.node.head = 3210
+        self.node.blocks[3201] = block(77, 28_401_598, txs=2, recipient=tips_to)
+        self.node.receipts[28_401_598] = [
+            {"transactionHash": "0xa", "gasUsed": hex(21000), "effectiveGasPrice": hex(150), "status": "0x1"},
+            {"transactionHash": "0xb", "gasUsed": hex(21000), "effectiveGasPrice": hex(100), "status": "0x1"}]
+        self.node.full[28_401_598] = {"baseFeePerGas": hex(100), "transactions": [
+            {"hash": "0xa", "from": "0x" + "22" * 20, "to": FEE, "value": hex(10**18)},  # not last, not the builder
+            {"hash": "0xb", "from": payer, "to": FEE, "value": hex(11573053556111057821600)}]}
+
+    def test_builder_paying_from_a_second_address(self):
+        self.second_address_block()
+        self.run_once()
+        p = self.data()["proposals"][0]
+        self.assertEqual((p["builder"], p["recipient_ok"], p["tips_wei"], p["block_tips_wei"]),
+                         (True, True, "11573053556111057821600", str(21000 * 50)))
+
+    def test_last_transaction_to_someone_else_stays_flagged(self):
+        self.second_address_block()
+        self.node.full[28_401_598]["transactions"][1]["to"] = "0x" + "33" * 20
+        self.run_once()
+        p = self.data()["proposals"][0]
+        self.assertNotIn("builder", p)
+        self.assertEqual((p["recipient_ok"], p["tips_wei"]), (False, str(21000 * 50)))
+        before = len(self.node.calls)
+        self.run_once()
+        self.assertNotIn("eth_getBlockReceipts", self.node.calls[before:], "checked once per rule")
+
+    def test_flagged_block_is_checked_again(self):
+        self.second_address_block()
+        self.run_once()
+        d = self.data()                                 # as the older version recorded it
+        p = d["proposals"][0]
+        for k in ("builder", "block_tips_wei", "payment_rule"):
+            del p[k]
+        p.update(recipient_ok=False, tips_wei=str(21000 * 50))
+        pr.write_json(os.path.join(self.tmp, "proposals.json"), d)
+        full = self.node.full.pop(28_401_598)           # go-pulse can't answer: stays flagged
+        self.run_once()
+        self.assertFalse(self.data()["proposals"][0]["recipient_ok"])
+        self.node.full[28_401_598] = full
+        log = self.run_once()
+        p = self.data()["proposals"][0]
+        self.assertEqual((p["builder"], p["recipient_ok"], p["tips_wei"], p["block_tips_wei"]),
+                         (True, True, "11573053556111057821600", str(21000 * 50)))
+        self.assertTrue([x for x in log if "no longer flagged" in x])
+
     def test_graffiti_recorded_and_filled_in_for_older_proposals(self):
         slots = list(range(3201, 3208))
         self.node.duties[100] = [(s, PK, 77) for s in slots]

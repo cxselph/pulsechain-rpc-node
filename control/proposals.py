@@ -15,11 +15,13 @@ Read-only towards the node: it only asks this node's own APIs.
   3. go-pulse's receipts for that block (eth_getBlockReceipts) give the priority
      fees (tips) the fee recipient earned: gasUsed x (effectiveGasPrice - baseFee).
   4. A block whose fee recipient isn't ours came from a builder (MEV-Boost): the
-     builder keeps the tips and pays us with a transfer from its fee recipient to
-     ours, normally the block's last transaction. Those transfers are what the
-     proposal earned (stored as tips_wei, like a local block's tips). A block that
-     pays someone else and has no such transfer is the red "paid another fee
-     recipient" case.
+     builder keeps the tips and pays us with a transfer to our fee recipient:
+     from its own fee recipient, or from any address as the block's last
+     transaction (some builders pay from a second address). Those transfers are
+     what the proposal earned (stored as tips_wei, like a local block's tips). A
+     block that pays someone else and has no such transfer is the red "paid
+     another fee recipient" case. Blocks flagged under an older version of this
+     rule, or whose payment couldn't be read, are checked again.
 
 Writes STATE_DIR/proposals.json for the control page. Standard library only.
 """
@@ -35,6 +37,8 @@ KEEP = 500             # proposals kept in the file
 BACKFILL_EPOCHS = 270  # after a gap (VM off, long update), look back this far (~1 day at 32 x 10 s)
 EPOCHS_PER_RUN = 20    # past epochs asked per run (each may make Prysm replay state)
 GRAFFITI_PER_RUN = 5   # older proposals whose graffiti is filled in per run
+PAYMENT_RULE = 2       # version of the builder-payment rule; flagged blocks are checked once per version
+RECHECKS_PER_RUN = 5   # flagged blocks checked again per run
 SETTLE_SLOTS = 3       # resolve a slot only once it is this many slots behind the head
 PUBKEY_RE = re.compile(r"0x[0-9a-f]{96}")
 FAR_FUTURE = 2**64 - 1
@@ -86,12 +90,16 @@ def read_json(path):
 
 
 def builder_payment_wei(txs, receipts, builder, ours):
-    """Value moved from the builder (the block's fee recipient) to our fee recipient by
-    successful plain transfers in the block. 0 when there are none."""
+    """Value the builder paid our fee recipient: successful transfers from the block's fee
+    recipient, plus the block's last transaction whoever sent it (some builders collect
+    tips on one address and pay from another). 0 when there are none.
+    control/app/control.py marks the same transactions on the block page."""
+    txs = txs or []
     ok = {r.get("transactionHash"): r.get("status") in (None, "0x1") for r in receipts or []}
     total = 0
-    for tx in txs or []:
-        if ((tx.get("from") or "").lower() == builder and (tx.get("to") or "").lower() == ours
+    for i, tx in enumerate(txs):
+        if ((tx.get("to") or "").lower() == ours
+                and ((tx.get("from") or "").lower() == builder or i == len(txs) - 1)
                 and ok.get(tx.get("hash"), True)):
             total += int(tx.get("value") or "0x0", 16)
     return total
@@ -210,6 +218,7 @@ class Tracker:
             p = props[slot]
             if p["status"] == "scheduled" and slot <= head - SETTLE_SLOTS:
                 self.resolve(p)
+        self.recheck_flagged(props)
         self.fill_graffiti(props)
         self.data["proposals"] = [props[s] for s in sorted(props)][-KEEP:]
         self.data["head_slot"] = head
@@ -229,6 +238,42 @@ class Tracker:
             except Exception as e:  # noqa: BLE001 - only decoration: try again next run
                 self.log.append(f"graffiti at slot {p['slot']} unavailable: {e}")
                 return
+
+    def recheck_flagged(self, props):
+        """Blocks recorded as paying someone else, not yet checked under the current rule."""
+        todo = [p for _, p in sorted(props.items(), reverse=True)
+                if p["status"] == "proposed" and p.get("recipient_ok") is False
+                and p.get("payment_rule") != PAYMENT_RULE]
+        for p in todo[:RECHECKS_PER_RUN]:
+            try:
+                self.read_payment(p)
+            except Exception as e:  # noqa: BLE001 - stays flagged: try again next run
+                self.log.append(f"payment for block {p.get('block_number')} unavailable: {e}")
+                return
+            if p.get("builder"):
+                self.log.append(f"block {p['block_number']} at slot {p['slot']}: found the builder's payment, no longer flagged")
+
+    def read_payment(self, p, base_fee=None):
+        """The block's tips and, when it names another fee recipient, the builder's payment to us."""
+        number, recipient = hex(p["block_number"]), p.get("fee_recipient") or ""
+        other = bool(self.fee_recipient and recipient and recipient != self.fee_recipient)
+        receipts = rpc(self.rpc_url, "eth_getBlockReceipts", [number]) if p["txs"] else []
+        blk = {}
+        if p["txs"] and (other or base_fee is None):
+            blk = rpc(self.rpc_url, "eth_getBlockByNumber", [number, True])
+            if not blk or receipts is None:
+                raise RuntimeError("go-pulse doesn't have this block")
+        if base_fee is None:
+            base_fee = int(blk.get("baseFeePerGas") or "0x0", 16)
+        tips = tips_wei(receipts, base_fee)
+        p["tips_wei"] = str(tips)
+        if other:
+            paid = builder_payment_wei(blk.get("transactions"), receipts, recipient, self.fee_recipient)
+            if paid:
+                # A builder block: the builder kept the tips and paid us this instead.
+                p.update(builder=True, tips_wei=str(paid), block_tips_wei=str(tips), recipient_ok=True)
+            p["payment_rule"] = PAYMENT_RULE
+        p.pop("tips_error", None)
 
     def resolve(self, p):
         try:
@@ -250,15 +295,7 @@ class Tracker:
                  recipient_ok=(recipient == self.fee_recipient) if self.fee_recipient else None)
         base_fee = int(payload.get("base_fee_per_gas", 0))
         try:
-            receipts = rpc(self.rpc_url, "eth_getBlockReceipts", [hex(number)]) if p["txs"] else []
-            tips = tips_wei(receipts, base_fee)
-            p["tips_wei"] = str(tips)
-            if self.fee_recipient and recipient and recipient != self.fee_recipient and p["txs"]:
-                blk = rpc(self.rpc_url, "eth_getBlockByNumber", [hex(number), True]) or {}
-                paid = builder_payment_wei(blk.get("transactions"), receipts, recipient, self.fee_recipient)
-                if paid:
-                    # A builder block: the builder kept the tips and paid us this instead.
-                    p.update(builder=True, tips_wei=str(paid), block_tips_wei=str(tips), recipient_ok=True)
+            self.read_payment(p, base_fee)
         except Exception as e:  # noqa: BLE001 - the block is recorded; tips just stay unknown
             p["tips_error"] = str(e) or e.__class__.__name__
         kind = " by a builder" if p.get("builder") else ""
