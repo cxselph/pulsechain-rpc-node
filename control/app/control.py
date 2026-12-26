@@ -773,11 +773,36 @@ def proposals_context():
     return {"p": read_proposals(), "v": s.get("validator") or {}, "now": s.get("now")}
 
 
+def validator_label(x):
+    """'#1', '#2', ... for a proposal: its key's place in VALIDATOR_PUBKEYS. A key not listed
+    there shows its validator index, or — when that isn't recorded either."""
+    pk = str(x.get("pubkey") or "").lower()
+    if pk in CHECK_PUBKEYS:
+        return f"#{CHECK_PUBKEYS.index(pk) + 1}"
+    return str(x["index"]) if x.get("index") is not None else "—"
+
+
+def proposal_score(proposed):
+    """Blocks and PLS per validator: every key in VALIDATOR_PUBKEYS (also with none yet), then
+    any other that proposed."""
+    score = {f"#{i}": {"label": f"#{i}", "index": None, "blocks": 0, "paid_wei": 0}
+             for i in range(1, len(CHECK_PUBKEYS) + 1)}
+    for x in proposed:
+        r = score.setdefault(x["label"], {"label": x["label"], "index": None, "blocks": 0, "paid_wei": 0})
+        r["blocks"] += 1
+        r["paid_wei"] += int(x.get("tips_wei") or 0)
+        if x.get("index") is not None:
+            r["index"] = x["index"]
+    return list(score.values())
+
+
 def read_proposals():
     """The proposal record, newest first, with totals. Empty when there is none yet."""
     data = read_json(os.path.join(STATE_DIR, "proposals.json"), {}) or {}
     rows = sorted((x for x in data.get("proposals") or [] if isinstance(x, dict)),
                   key=lambda x: x.get("slot", 0), reverse=True)
+    for x in rows:
+        x["label"] = validator_label(x)
     proposed = [x for x in rows if x.get("status") == "proposed"]
     # tips_wei: a local block's tips, or a builder block's payment to us (proposals.py).
     tips = sum(int(x.get("tips_wei") or 0) for x in proposed)
@@ -789,7 +814,7 @@ def read_proposals():
     return {"exists": bool(data), "proposals": rows, "proposed": len(proposed),
             "missed": sum(1 for x in rows if x.get("status") == "missed"),
             "txs": sum(x.get("txs") or 0 for x in proposed), "tips_wei": tips,
-            "builder": sum(1 for x in proposed if x.get("builder")),
+            "builder": sum(1 for x in proposed if x.get("builder")), "score": proposal_score(proposed),
             "upcoming": upcoming, "gaps": data.get("gaps") or [], "note": data.get("note"),
             "updated": updated, "stale": bool(updated) and now - updated > 600,
             "bad_recipient": [x for x in proposed if x.get("recipient_ok") is False]}

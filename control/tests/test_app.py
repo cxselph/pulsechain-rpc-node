@@ -773,6 +773,35 @@ class AppTest(unittest.TestCase):
             html = self.c.get(url, base_url=BASE).get_data(as_text=True)
             self.assertIn("&lt;b&gt;hi&lt;/b&gt; there", html, url)  # shown, and escaped
 
+    def test_list_names_the_validator(self):
+        self.login()
+        one, two, other = "0x" + "a1" * 48, "0x" + "b2" * 48, "0x" + "c3" * 48
+        orig = control.CHECK_PUBKEYS
+        self.addCleanup(setattr, control, "CHECK_PUBKEYS", orig)
+        control.CHECK_PUBKEYS = [one, two]
+        self.write_proposals([
+            dict(self.proposed(3400, 25_000_100), pubkey=two, index="222", builder=True),
+            dict(self.proposed(3300, 25_000_050), pubkey=one, index="111", graffiti="a long graffiti text"),
+            {"slot": 3200, "status": "missed", "time": 1_764_003_200, "reason": "no block", "pubkey": two, "index": "222"},
+            dict(self.proposed(3100, 25_000_000), pubkey=other, index="333"),
+            self.proposed(3000, 24_999_900)])  # neither key nor index recorded
+        self.assertEqual([x["label"] for x in control.read_proposals()["proposals"]], ["#2", "#1", "#2", "333", "—"])
+        html = self.c.get("/fragment/proposals", base_url=BASE).get_data(as_text=True)
+        self.assertIn('<span class="warn" title="validator 222, block by a builder (MEV-Boost)">#2</span>', html)
+        self.assertIn('<span title="validator 111, block built here">#1</span>', html)
+        self.assertIn('<span title="validator 222">#2</span>', html)  # the missed one
+        self.assertIn('title="a long graffiti text"', html)
+        # The scoreboard: missed slots don't count, unlisted validators come last.
+        score = control.read_proposals()["score"]
+        self.assertEqual([(r["label"], r["blocks"], r["index"]) for r in score],
+                         [("#1", 1, "111"), ("#2", 1, "222"), ("333", 1, "333"), ("—", 1, None)])
+        self.assertEqual(score[0]["paid_wei"], 2 * 10**18)
+        self.assertIn('class="score"', html)
+        self.write_proposals([dict(self.proposed(3300, 25_000_050), pubkey=one, index="111")])
+        self.assertEqual([r["blocks"] for r in control.read_proposals()["score"]], [1, 0])  # #2 has none yet
+        control.CHECK_PUBKEYS = [one]  # one validator: nothing to compare, no scoreboard
+        self.assertNotIn('class="score"', self.c.get("/fragment/proposals", base_url=BASE).get_data(as_text=True))
+
     def test_proposals_page_refresh_shows_new_duty(self):
         self.login()
         self.write_proposals([self.proposed(3210, 25_000_000)])
