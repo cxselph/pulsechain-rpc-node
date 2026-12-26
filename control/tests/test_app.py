@@ -1208,6 +1208,11 @@ class AppTest(unittest.TestCase):
         b = control.proposed_block(25_000_000, builder=True, ours=self.FEE)
         self.assertEqual([t["role"] for t in b["txs"]], ["front-run", "victim", "back-run", None])
         self.assertEqual([t["payment"] for t in b["txs"]], [False, False, False, True])
+        # Paid from a second builder address: still marked as the last transaction, not anywhere else.
+        blk["transactions"][3]["from"] = "0x" + "b2" * 20
+        blk["transactions"][0].update(to=self.FEE, value=hex(5))
+        b = control.proposed_block(25_000_000, builder=True, ours=self.FEE)
+        self.assertEqual([t["payment"] for t in b["txs"]], [False, False, False, True])
         # A local block: no payment marker, no sandwich banner when there is none.
         receipts[1]["logs"] = []
         b = control.proposed_block(25_000_000, builder=False, ours=self.FEE)

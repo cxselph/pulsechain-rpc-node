@@ -999,7 +999,8 @@ def proposed_block(number, builder=False, ours=""):
     role = sandwich.roles(found)
     miner = (blk.get("miner") or "").lower()
     txs, tips = [], 0
-    for tx in blk.get("transactions") or []:
+    last = len(blk.get("transactions") or []) - 1
+    for i, tx in enumerate(blk.get("transactions") or []):
         r = receipts.get(tx.get("hash")) or {}
         gas = _num(r.get("gasUsed") or 0)
         price = _num(r.get("effectiveGasPrice") or tx.get("gasPrice") or 0)
@@ -1010,7 +1011,10 @@ def proposed_block(number, builder=False, ours=""):
                     "value_wei": _num(tx.get("value") or 0), "gas_used": gas, "tip_wei": tip,
                     "ok": _num(r["status"]) == 1 if "status" in r else None,
                     "role": role.get(tx.get("hash")),
-                    "payment": bool(builder and ours) and (tx.get("from") or "").lower() == miner
+                    # The same rule as builder_payment_wei in control/proposals.py.
+                    "payment": bool(builder and ours)
+                    and ((tx.get("from") or "").lower() == miner or i == last)
+                    and r.get("status") in (None, "0x1")
                     and (tx.get("to") or "").lower() == ours.lower() and _num(tx.get("value") or 0) > 0,
                     "method": (tx.get("input") or "0x")[:10] if len(tx.get("input") or "0x") >= 10 else ""})
     return {"number": number, "hash": blk.get("hash"), "time": _num(blk.get("timestamp") or 0),
