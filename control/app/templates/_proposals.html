@@ -2,6 +2,7 @@
 {% if p.bad_recipient %}<div class="banner red"><strong>Fee recipient mismatch</strong><span>{{ p.bad_recipient | length }} proposed block(s) paid an address other than the validator's fee recipient ({{ (v.fee_recipient or 'not set') }}).</span></div>{% endif %}
 
 <section class="card">
+  <div class="with-score">
   <dl>
     <dt>Proposed</dt><dd>{{ p.proposed | num }}</dd>
     <dt>Missed</dt><dd class="{{ 'bad' if p.missed }}">{{ p.missed | num }}</dd>
@@ -10,6 +11,10 @@
     {% for u in p.upcoming %}<dt>Scheduled</dt><dd>slot {{ u.slot | num }} · {{ u.time | when }}</dd>{% endfor %}
     <dt>Last checked</dt><dd class="{{ 'warn' if p.stale }}">{{ p.updated | when if p.updated else 'never' }}</dd>
   </dl>
+  {% if p.score | length > 1 %}<div class="score" role="group" aria-label="Blocks proposed per validator">
+    {% for r in p.score %}<div{% if r.index is not none %} title="validator {{ r.index }}"{% endif %}><span class="hint">{{ r.label }}</span><strong>{{ r.blocks | num }}</strong><span class="hint">block{{ '' if r.blocks == 1 else 's' }}</span><span>{{ r.paid_wei | pls }} PLS</span></div>{% endfor %}
+  </div>{% endif %}
+  </div>
   {% if p.gaps %}<p class="hint">Not watched (node off or busy, too long ago to look back): epochs
     {% for a, b in p.gaps %}{{ a | num }}{% if b != a %}–{{ b | num }}{% endif %}{{ ', ' if not loop.last }}{% endfor %}.</p>{% endif %}
 </section>
@@ -19,8 +24,9 @@
   {% if not done %}<p>None yet. A validator is picked at random to propose now and then, so it can take days or weeks.</p>
   {% else %}
   <div class="table-scroll"><table class="list">
-    <tr><th>Time</th><th class="num">Slot</th><th class="num">Block</th><th class="num">Txs</th><th class="num">Gas used</th><th class="num">Paid to you (PLS)</th><th>Graffiti</th><th></th></tr>
+    <tr><th>Time</th><th class="num">Slot</th><th class="num">Block</th><th class="num">Txs</th><th class="num">Gas used</th><th class="num" title="Paid to you">Paid (PLS)</th><th>Graffiti</th><th>Validator</th></tr>
     {% for x in done %}
+    {% set who = ('validator ' ~ x.index) if x.index is defined and x.index is not none else 'validator' %}
     <tr>
       <td>{{ x.time | when }}</td><td class="num">{{ x.slot | num }}</td>
       {% if x.status == 'proposed' %}
@@ -28,14 +34,15 @@
       <td class="num">{{ x.txs | num }}</td>
       <td class="num">{{ '%.0f%%' % (100 * x.gas_used / x.gas_limit) if x.gas_limit else '—' }}</td>
       <td class="num">{{ x.tips_wei | pls if x.tips_wei is defined else '—' }}</td>
-      <td>{{ x.graffiti or '—' }}</td>
-      <td>{% if x.recipient_ok is false %}<span class="bad">paid {{ x.fee_recipient }}</span>{% elif x.builder %}<span class="hint">builder</span>{% endif %}</td>
+      <td>{% if x.graffiti %}<span class="graffiti" tabindex="0" title="{{ x.graffiti }}">{{ x.graffiti }}</span>{% else %}—{% endif %}</td>
+      <td><span{% if x.builder %} class="warn"{% endif %} title="{{ who }}{{ ', block by a builder (MEV-Boost)' if x.builder else ', block built here' }}">{{ x.label }}</span>{% if x.recipient_ok is false %} <span class="bad">paid {{ x.fee_recipient }}</span>{% endif %}</td>
       {% else %}
-      <td colspan="5" class="bad">missed</td><td class="hint">{{ x.reason }}</td>
+      <td colspan="5"><span class="bad">missed</span> <span class="hint">{{ x.reason }}</span></td><td><span title="{{ who }}">{{ x.label }}</span></td>
       {% endif %}
     </tr>
     {% endfor %}
   </table></div>
+  {% if p.builder %}<p class="hint">Validator in <span class="warn">amber</span>: the block was made by a builder (MEV-Boost).</p>{% endif %}
   {% endif %}
 </section>
 <p class="hint foot">Updated {{ now | clock }} · refreshes on its own</p>

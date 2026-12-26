@@ -129,3 +129,9 @@ table.list { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
 table.list th, table.list td { text-align: left; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--line); vertical-align: top; white-space: nowrap; }
 table.list th { color: var(--muted); font-weight: 500; }
 table.list td.num, table.list th.num { text-align: right; }
+.graffiti { display: inline-block; max-width: 7ch; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; cursor: help; }
+.graffiti:focus { max-width: none; outline: none; }  /* a tap shows it all on a phone (no hover) */
+.with-score { display: flex; flex-wrap: wrap; gap: 14px 24px; align-items: center; justify-content: space-between; }
+.score { display: flex; flex-wrap: wrap; gap: 10px; }
+.score > div { display: flex; flex-direction: column; align-items: center; min-width: 7.5rem; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; font-size: 0.9rem; }
+.score strong { font-size: 2rem; line-height: 1.1; }
