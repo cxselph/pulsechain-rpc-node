@@ -157,8 +157,12 @@ CURRENT_SLOT_QUERY = ("floor((time() - max(pulse_cl_genesis_time_seconds)) / max
                       " or max(pulse_cl_head_slot)")
 VALIDATOR_STATUS = {0: "Unknown", 1: "Deposited", 2: "Pending", 3: "Active", 4: "Exiting", 5: "Slashing",
                     6: "Exited", 7: "Invalid", 8: "Partially deposited"}
-# Doppelganger protection waits 2-3 epochs (32 slots x 10 s) after each start.
-DOPPELGANGER_SECONDS = 3 * 32 * 10
+# Doppelganger protection waits 2-3 epochs (32 slots x 10 s) after each start: the longest it can take.
+SLOT_SECONDS = 10
+DOPPELGANGER_SECONDS = 3 * 32 * SLOT_SECONDS
+# An attestation counts as signed since the start only when it's at least this much newer: the numbers
+# can be over a minute old (60 s cache, 15 s scrapes), which makes one from before look more recent.
+SIGNED_MARGIN_SECONDS = 120
 
 # On-chain key check (Validator card): the beacon state plus recent deposit-contract events.
 # Keys and the expected withdrawal address come from control/.env; both are public.
@@ -622,6 +626,16 @@ def keys_summary(rows):
     return " · ".join(f"{counts[n]} {n}" for n in order)
 
 
+def signed_since_start(started_at, rows, metrics):
+    """True once every active key has attested since the client started, so the doppelganger wait is
+    over. An attestation from before the start doesn't count, and neither does a missing number."""
+    age = _age_seconds(started_at)
+    lags = [r["lag_slots"] for r in rows if r["status_text"] == "Active"] if rows else (
+        [metrics.get("lag_slots")] if metrics.get("status") == 3 else [])
+    return age is not None and bool(lags) and all(
+        lag is not None and lag * SLOT_SECONDS + SIGNED_MARGIN_SECONDS < age for lag in lags)
+
+
 def validator_state(s):
     """What the Validator card shows: off / stopped / waiting / attesting, plus numbers."""
     helper = s.get("helper") or {}
@@ -648,7 +662,8 @@ def validator_state(s):
         v["state"] = "off"
     elif not v["running"]:
         v["state"] = "stopped"
-    elif (_age_seconds(v["started_at"]) or DOPPELGANGER_SECONDS) < DOPPELGANGER_SECONDS:
+    elif ((_age_seconds(v["started_at"]) or DOPPELGANGER_SECONDS) < DOPPELGANGER_SECONDS
+          and not signed_since_start(v["started_at"], rows, v["metrics"])):
         v["state"] = "doppelganger"
     else:
         v["state"] = "running"
