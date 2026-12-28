@@ -620,6 +620,38 @@ class AppTest(unittest.TestCase):
         self.assertIsNone(control._age_seconds("garbage"))
         self.assertLess(abs(control._age_seconds(just) - 180), 5)
 
+    def test_validator_doppelganger_ends_at_first_attestation(self):
+        from datetime import datetime, timedelta, timezone
+
+        def up(minutes):
+            return (datetime.now(timezone.utc) - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%S.123456789Z")
+
+        def key(n, lag, status="Active"):
+            return {"pubkey": "0x" + f"{n:096x}", "short": f"0x{n}", "index": n, "status": 3.0, "balance": 32e6,
+                    "target_24h": 1.0, "status_text": status, "lag_slots": lag}
+
+        def state(minutes, keys=None, **metrics):
+            return with_validator(started_at=up(minutes), keys=keys, **metrics)["validator"]["state"]
+        # Up 12 minutes (72 slots), both signed since: the wait is over before the 16 minutes are.
+        self.assertEqual(state(12, [key(1, 9.0), key(2, 15.0)], status=3.0), "running")
+        # One key hasn't signed since the start, or its number is missing: still waiting.
+        self.assertEqual(state(12, [key(1, 9.0), key(2, 75.0)], status=3.0), "doppelganger")
+        self.assertEqual(state(12, [key(1, 9.0), key(2, None)], status=3.0), "doppelganger")
+        # A key that isn't active yet has nothing to sign, so it doesn't hold the others back.
+        self.assertEqual(state(12, [key(1, 9.0), key(2, None, "Pending")], status=3.0), "running")
+        self.assertEqual(state(12, [key(1, None, "Pending"), key(2, None, "Pending")], status=2.0), "doppelganger")
+        # Just restarted: the last attestation is from before, even if old numbers make it look newer.
+        self.assertEqual(state(1, [key(1, 3.0), key(2, 5.0)], status=3.0), "doppelganger")
+        # One validator, from the card's own numbers; nothing to go on means the full wait.
+        self.assertEqual(state(12, status=3.0, lag_slots=4.0), "running")
+        self.assertEqual(state(12, status=3.0, lag_slots=80.0), "doppelganger")
+        self.assertEqual(state(12), "doppelganger")
+        self.assertEqual(state(17), "running")
+        self.status = with_validator(started_at=up(12), keys=[key(1, 9.0), key(2, 15.0)], status=3.0)
+        self.login()
+        html = self.c.get("/fragment/status", base_url=BASE).get_data(as_text=True)
+        self.assertIn("2 validators", html); self.assertNotIn("Doppelganger wait", html)
+
     def test_action_csrf_and_unknown(self):
         self.login()
         self.assertEqual(self.c.post("/action/restart-geth", base_url=BASE, data={"confirmed": "yes"}).status_code, 400)
