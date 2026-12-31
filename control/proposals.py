@@ -210,8 +210,8 @@ class Tracker:
             nxt = self.duties(current + 1)
         except Exception:  # noqa: BLE001 - next-epoch duties are only a preview
             nxt = []
-        self.data["upcoming"] = [{"slot": slot, "pubkey": pk, "time": self.slot_time(slot)}
-                                 for slot, pk, _ in nxt if slot not in props]
+        self.data["upcoming"] = [{"slot": slot, "pubkey": pk, "index": idx, "time": self.slot_time(slot)}
+                                 for slot, pk, idx in nxt if slot not in props]
 
         # 2-3. Resolve scheduled slots that are far enough behind the head.
         for slot in sorted(props):
