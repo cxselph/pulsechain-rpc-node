@@ -18,8 +18,10 @@ repo owner, which:
             switched on, it also records the blocks it was due to propose
             (proposals.py -> proposals.json) and what it has earned in total,
             withdrawals included (earnings.py -> earnings.json), both shown
-            on the control page.
+            on the control page, and emails a heads-up before each of those
+            blocks and a report after it (proposal_mail.py).
             What it restarts shows in the page's history.
+  proposal-email-test  sends a sample of the heads-up email.
 
 "apply-update" only fast-forwards to what is already merged on origin/main,
 then runs the repo's own scripts (pinned images only). Standard library only.
@@ -43,6 +45,7 @@ import uuid
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import proposals  # noqa: E402  (control/proposals.py, standard library only)
+import proposal_mail  # noqa: E402  (control/proposal_mail.py, standard library only)
 import earnings  # noqa: E402  (control/earnings.py, standard library only)
 REPO = os.environ.get("NODE_CONTROL_REPO", os.path.dirname(HERE))
 STATE_DIR = os.environ.get("NODE_CONTROL_STATE", "/var/lib/node-control/state")
@@ -1073,6 +1076,10 @@ def check_prysm_address(wd, log, t):
                  f"{', '.join(want)} ({name}): {summary}")]
 
 
+def mail_settings():
+    return proposal_mail.settings(lambda part, key: env_value(os.path.join(REPO, part, ".env"), key))
+
+
 def track_proposals():
     """Record the validator's block proposals and earnings (read-only). Never fails the watchdog."""
     if not validator_status()["enabled"]:
@@ -1085,6 +1092,11 @@ def track_proposals():
             print(f"proposals: {line}")
     except Exception as e:  # noqa: BLE001 - node busy/restarting: try again next minute
         print(f"proposals: skipped this run: {e}")
+    try:
+        for line in proposal_mail.run(STATE_DIR, mail_settings(), keys, time.time()):
+            print(f"proposals: {line}")
+    except Exception as e:  # noqa: BLE001 - an email problem must not stop the watchdog
+        print(f"proposals: emails skipped this run: {e}")
     try:
         for line in earnings.track(STATE_DIR, BEACON_URL, RPC_URL, keys):
             print(f"earnings: {line}")
@@ -1122,6 +1134,11 @@ def main(argv):
         except Busy:
             pass
         return 0
+    if cmd == "proposal-email-test":
+        keys = proposals.parse_pubkeys(env_value(os.path.join(REPO, "control", ".env"), "VALIDATOR_PUBKEYS"))
+        ok, message = proposal_mail.test_email(mail_settings(), keys, time.time())
+        print(message)
+        return 0 if ok else 1
     with Lock():
         if cmd == "process":
             process()
